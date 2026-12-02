@@ -59,18 +59,20 @@ $(OBJ_DIR)/%.o: $(KERNEL_DIR)/%.c
 	@echo "CC $< -> $@"
 	$(CC) $(CFLAGS) -c $< -o $@
 
+ISOFS_DIR := build/isofs
+
 iso: build
 	@echo "Creating ISO image..."
-	grub-mkrescue -o $(ISO_FILE) --force-floppy-boot \
-		--overlay-files "/boot/grub/grub.cfg:grub.cfg" \
-		. || grub2-mkrescue -o $(ISO_FILE) --force-floppy-boot \
-		--overlay-files "/boot/grub/grub.cfg:grub.cfg" \
-		.
+	rm -rf $(ISOFS_DIR)
+	mkdir -p $(ISOFS_DIR)/boot/grub
+	cp $(KERNEL_ELF) $(ISOFS_DIR)/boot/
+	cp grub.cfg $(ISOFS_DIR)/boot/grub/
+	grub-mkrescue -o $(ISO_FILE) $(ISOFS_DIR) 2>&1
 	@echo "ISO created: $(ISO_FILE)"
 
 run: iso
 	@echo "Starting QEMU..."
-	qemu-system-i386 -cdrom $(ISO_FILE) -monitor none
+	qemu-system-i386 -cdrom $(ISO_FILE) -m 64
 
 clean:
 	@echo "Cleaning..."
