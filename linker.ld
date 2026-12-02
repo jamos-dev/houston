@@ -31,9 +31,11 @@ SECTIONS
 
     .bss : ALIGN(4K)
     {
-        BOOT_STACK_POINTER = (. + 16K);
         *(COMMON)
         *(.bss)
         *(.bss.*)
+
+        . = ALIGN(16);
+        _boot_stack_pointer = . + 16K;
     }
 }
