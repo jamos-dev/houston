@@ -1,0 +1,33 @@
+# Tools
+*.o
+*.obj
+*.ko
+*.a
+*.so
+*.elf
+*.img
+*.iso
+
+# Build artifacts
+build/
+bin/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.houston.iml
+
+# AI tools
+.gigacode/
+.gigaide/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary
+*.tmp
+/tmp/
