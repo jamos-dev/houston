@@ -1,5 +1,7 @@
 /* Houston - Kernel main entry point */
 
+#include "vga.h"
+
 /* Multiboot magic number */
 #define MULTIBOOT_MAGIC 0x2BADB002
 
@@ -30,13 +32,15 @@ struct multiboot_info {
 void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
     /* Verify multiboot magic */
     if (magic != MULTIBOOT_MAGIC) {
-        /* Not loaded by multiboot - halt */
         while (1) {
             __asm__ volatile("hlt");
         }
     }
 
-    /* TODO: process multiboot information */
+    /* Clear screen and print welcome message */
+    vga_clear();
+    vga_putstring("Houston Kernel v0.1\n");
+    vga_putstring("Multiboot loaded OK\n");
 
     /* Halt loop */
     while (1) {
