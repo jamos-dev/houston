@@ -7,7 +7,7 @@ section .multiboot_header
 align 4
     dd 0x1badb002        ; Multiboot magic
     dd 0x00000003        ; Multiboot flags (video + memory info)
-    dd -(0x1badb002 + 0x00000003)  ; Checksum
+    dd -(0x1badb002 + 0x00000003)  ; Checksum (magic + flags + checksum = 0)
 
 section .text.global.entry
 global entry
@@ -15,16 +15,25 @@ extern _boot_stack_pointer
 extern kernel_main
 
 entry:
-    ; Multiboot guarantees:
-    ; - 4-byte aligned EBX = mbi pointer
-    ; - ESP is not guaranteed to be valid
+    ; Multiboot 1 guarantees on entry:
+    ; - EAX = 0x2BADB002 (magic number)
+    ; - EBX = pointer to Multiboot Information Structure
+    ; - EBX is 4-byte aligned
     ; - CS, DS, ES, FS, GS are valid segment selectors
+    ; - ESP is NOT guaranteed to be valid
 
-    ; Set up a valid stack
+    ; Set up a valid stack (16-byte aligned)
     mov esp, _boot_stack_pointer
 
-    ; Call kernel_main (C function)
+    ; Save multiboot magic and info for kernel_main
+    push ebx               ; mbi_ptr
+    push eax               ; magic
+
+    ; Call kernel_main(magic, mbi_ptr)
     call kernel_main
+
+    ; Clean up stack (2 arguments = 8 bytes)
+    add esp, 8
 
     ; Infinite halt loop (should never reach here)
 .halt_loop:
