@@ -25,8 +25,8 @@ ISO_FILE := build/houston.iso
 GRUB_DIR := /usr/lib/grub/i386-pc
 
 # Source files
-ASM_SRCS := $(ARCH_DIR)/entry.asm $(ARCH_DIR)/io.asm
-C_SRCS := $(KERNEL_DIR)/main.c $(KERNEL_DIR)/vga.c
+ASM_SRCS := $(ARCH_DIR)/entry.asm $(ARCH_DIR)/io.asm $(ARCH_DIR)/gdt_entry.asm
+C_SRCS := $(KERNEL_DIR)/main.c $(KERNEL_DIR)/vga.c $(KERNEL_DIR)/gdt.c
 
 # Object files
 OBJ_DIR := build/obj
