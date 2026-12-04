@@ -4,13 +4,12 @@
 #include "gdt.h"
 #include "printk.h"
 #include "multiboot.h"
+#include "cpu.h"
 
 void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
     /* Verify multiboot magic */
     if (magic != MULTIBOOT_MAGIC) {
-        while (1) {
-            __asm__ volatile("hlt");
-        }
+        cpu_halt();
     }
 
     /* Clear screen and print welcome message */
@@ -22,7 +21,5 @@ void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
     gdt_init();
 
     /* Halt loop */
-    while (1) {
-        __asm__ volatile("hlt");
-    }
+    cpu_halt();
 }
