@@ -2,6 +2,7 @@
 
 #include "vga.h"
 #include "gdt.h"
+#include "printk.h"
 
 /* Multiboot magic number */
 #define MULTIBOOT_MAGIC 0x2BADB002
@@ -40,8 +41,8 @@ void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
 
     /* Clear screen and print welcome message */
     vga_clear();
-    vga_putstring("Houston Kernel v0.1\n");
-    vga_putstring("Multiboot loaded OK\n");
+    printk("Houston Kernel v0.1\n");
+    printk("Multiboot loaded OK\n");
 
     /* Initialize GDT */
     gdt_init();
