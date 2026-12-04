@@ -74,7 +74,7 @@ void vga_putchar(char c) {
             vga_cursor_pos = VGA_ROWS * VGA_COLS - 2;
         }
         vga[vga_cursor_pos] = ((unsigned short)VGA_COLOR_LIGHT_GRAY << 8) | (unsigned char)c;
-        vga_cursor_pos += 2;
+        vga_cursor_pos += 1;
         break;
     }
 
