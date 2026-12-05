@@ -1,30 +1,13 @@
 /* Houston - Global Descriptor Table implementation */
 
 #include "gdt.h"
-#include "vga.h"
+#include "printk.h"
 
 /* GDT table */
 static struct gdt_entry gdt[GDT_ENTRIES];
 
 /* GDT pointer */
 static struct gdt_ptr gdt_ptr;
-
-/* Helper to print hex digits */
-static char hex_digit(unsigned int n) {
-    if (n <= 9) return '0' + n;
-    return 'a' + (n - 10);
-}
-
-/* Print hex string */
-static void print_hex(unsigned int value, unsigned int digits) {
-    char buf[9];
-    int i;
-    for (i = digits - 1; i >= 0; i--) {
-        buf[digits - 1 - i] = hex_digit((value >> (i * 4)) & 0xF);
-    }
-    buf[digits] = '\0';
-    vga_putstring(buf);
-}
 
 /* Set a GDT entry */
 static void gdt_set_entry(unsigned int num, unsigned int base, unsigned int limit, unsigned char access, unsigned char granularity) {
@@ -40,7 +23,7 @@ static void gdt_set_entry(unsigned int num, unsigned int base, unsigned int limi
 
 /* Initialize GDT */
 void gdt_init(void) {
-    vga_putstring("Initializing GDT...\n");
+    printk("Initializing GDT...\n");
 
     /* Null descriptor - not used, required by CPU */
     gdt_set_entry(GDT_NULL, 0, 0, 0, 0);
@@ -64,12 +47,4 @@ void gdt_init(void) {
     gdt_ptr.base  = (unsigned int)&gdt;
 
     gdt_load(&gdt_ptr);
-
-    vga_putstring("GDT initialized OK\n");
-    vga_putstring("Code selector: 0x");
-    print_hex(GDT_SELECTOR_CODE, 4);
-    vga_putstring("\n");
-    vga_putstring("Data selector: 0x");
-    print_hex(GDT_SELECTOR_DATA, 4);
-    vga_putstring("\n");
 }

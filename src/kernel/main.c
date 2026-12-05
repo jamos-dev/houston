@@ -19,6 +19,7 @@ void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
 
     /* Initialize GDT */
     gdt_init();
+    printk("GDT initialized OK\n");
 
     /* Halt loop */
     cpu_halt();
