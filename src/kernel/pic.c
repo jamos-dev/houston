@@ -10,10 +10,10 @@
  * Each entry is called when the corresponding IRQ fires.
  * NULL means no handler is registered.
  */
-static void (*irq_handlers[PIC_MAX_IRQ + 1])(void);
+static irq_handler_t irq_handlers[PIC_MAX_IRQ + 1];
 
 /* Register a handler for a specific IRQ */
-void pic_register_handler(unsigned int irq, void (*handler)(void)) {
+void pic_register_handler(unsigned int irq, irq_handler_t handler) {
     if (irq > PIC_MAX_IRQ) {
         return;
     }

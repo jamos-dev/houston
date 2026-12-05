@@ -22,6 +22,9 @@
 /* EOI (End of Interrupt) command */
 #define PIC_EOI           0x20
 
+/* IRQ handler function type */
+typedef void (*irq_handler_t)(void);
+
 /* Initialize both master and slave PIC */
 void pic_init(void);
 
