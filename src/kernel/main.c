@@ -5,6 +5,7 @@
 #include "idt.h"
 #include "printk.h"
 #include "multiboot.h"
+#include "pic.h"
 #include "cpu.h"
 
 void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
@@ -25,6 +26,12 @@ void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
     /* Initialize IDT */
     idt_init();
     printk("IDT initialized OK\n");
+
+    /* Initialize PIC (master + slave) */
+    pic_init();
+
+    /* Register PIC handlers in IDT */
+    idt_register_pic();
 
     /* Halt loop */
     cpu_halt();

@@ -54,7 +54,11 @@ struct interrupt_frame {
 #define IDT_VECTOR_GENERAL_PROTECT    13
 #define IDT_VECTOR_PAGE_FAULT         14
 
+/* PIC IRQ vector range (set by PIC remap) */
+#define PIC_VECTOR_SHIFT              32
+
 void idt_init(void);
 void idt_load(struct idt_ptr *ptr);
+void idt_register_pic(void);
 
 #endif /* IDT_H */
