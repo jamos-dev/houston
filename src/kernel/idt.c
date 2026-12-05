@@ -65,10 +65,10 @@ static void page_fault_handler(struct interrupt_frame *frame) {
 /* Dispatch exceptions by vector number */
 void idt_handler(struct interrupt_frame *frame, unsigned int vector) {
     switch (vector) {
-        case 0:  divide_error_handler(frame); break;
-        case 6:  invalid_opcode_handler(frame); break;
-        case 13: general_protection_handler(frame); break;
-        case 14: page_fault_handler(frame); break;
+        case IDT_VECTOR_DIVIDE_ERROR:      divide_error_handler(frame); break;
+        case IDT_VECTOR_INVALID_OPCODE:    invalid_opcode_handler(frame); break;
+        case IDT_VECTOR_GENERAL_PROTECT:   general_protection_handler(frame); break;
+        case IDT_VECTOR_PAGE_FAULT:        page_fault_handler(frame); break;
         default:
             printk("Unhandled interrupt %d\n", vector);
             cpu_halt();
@@ -81,10 +81,10 @@ void idt_init(void) {
     printk("Initializing IDT...\n");
 
     /* Register exception handlers */
-    idt_set_gate(0,  (unsigned int)idt_stub_de,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
-    idt_set_gate(6,  (unsigned int)idt_stub_ud,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
-    idt_set_gate(13, (unsigned int)idt_stub_gp,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
-    idt_set_gate(14, (unsigned int)idt_stub_pf,  GDT_CODE_SELECTOR, IDT_TRAP_GATE_RING0);
+    idt_set_gate(IDT_VECTOR_DIVIDE_ERROR,  (unsigned int)idt_stub_de,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
+    idt_set_gate(IDT_VECTOR_INVALID_OPCODE,  (unsigned int)idt_stub_ud,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
+    idt_set_gate(IDT_VECTOR_GENERAL_PROTECT, (unsigned int)idt_stub_gp,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
+    idt_set_gate(IDT_VECTOR_PAGE_FAULT,    (unsigned int)idt_stub_pf,  GDT_CODE_SELECTOR, IDT_TRAP_GATE_RING0);
 
     /* Load IDT */
     idt_ptr.limit = sizeof(idt) - 1;

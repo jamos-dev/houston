@@ -48,6 +48,12 @@ struct interrupt_frame {
 #define GDT_CODE_SELECTOR     0x08
 #define LOW16_MASK            0xFFFF
 
+/* Exception vector numbers */
+#define IDT_VECTOR_DIVIDE_ERROR       0
+#define IDT_VECTOR_INVALID_OPCODE     6
+#define IDT_VECTOR_GENERAL_PROTECT    13
+#define IDT_VECTOR_PAGE_FAULT         14
+
 void idt_init(void);
 void idt_load(struct idt_ptr *ptr);
 
