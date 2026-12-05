@@ -2,6 +2,7 @@
 
 #include "vga.h"
 #include "gdt.h"
+#include "idt.h"
 #include "printk.h"
 #include "multiboot.h"
 #include "cpu.h"
@@ -20,6 +21,10 @@ void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
     /* Initialize GDT */
     gdt_init();
     printk("GDT initialized OK\n");
+
+    /* Initialize IDT */
+    idt_init();
+    printk("IDT initialized OK\n");
 
     /* Halt loop */
     cpu_halt();
