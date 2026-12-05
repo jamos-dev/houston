@@ -35,10 +35,10 @@ struct gdt_ptr {
 /* Access byte values */
 #define GDT_ACCESS_PRESENT      (1 << 7)
 #define GDT_ACCESS_RING_0       (0 << 5)
-#define GDT_ACCESS_DATA_SEGMENT (1 << 4)
-#define GDT_ACCESS_READABLE     (1 << 1)
-#define GDT_ACCESS_CODE_SEGMENT (0 << 4)
-#define GDT_ACCESS_EXECUTABLE   (1 << 1)
+#define GDT_ACCESS_CODE_SEGMENT (1 << 4)  /* S bit = 1 for code, 0 for data */
+#define GDT_ACCESS_EXECUTABLE   (1 << 3)  /* E bit = 1 for executable */
+#define GDT_ACCESS_WRITABLE     (1 << 1)  /* RW bit = 1 for writable */
+#define GDT_ACCESS_CONSISTENT   (0 << 2)  /* DC bit = 0 for upward consistent */
 
 /* Limit flags */
 #define GDT_FLAG_4K_GRANULARITY (1 << 7)

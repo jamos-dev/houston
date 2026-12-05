@@ -27,13 +27,13 @@ static void print_hex(unsigned int value, unsigned int digits) {
 }
 
 /* Set a GDT entry */
-static void gdt_set_entry(unsigned int num, unsigned int base, unsigned int limit, unsigned char access, unsigned char flags) {
+static void gdt_set_entry(unsigned int num, unsigned int base, unsigned int limit, unsigned char access, unsigned char granularity) {
     gdt[num].base_low    = base & 0xFFFF;
     gdt[num].base_middle = (base >> 16) & 0xFF;
     gdt[num].base_high   = (base >> 24) & 0xFF;
 
     gdt[num].limit_low   = limit & 0xFFFF;
-    gdt[num].flags_limit = ((limit >> 16) & 0xF) | ((flags & 0xF0) << 4);
+    gdt[num].flags_limit = ((limit >> 16) & 0x0F) | (granularity & 0xF0);
 
     gdt[num].access = access;
 }
@@ -48,16 +48,16 @@ void gdt_init(void) {
     /* Kernel code segment: base=0, limit=4GB, present, ring 0, executable, readable */
     gdt_set_entry(GDT_CODE,
                   0,                    /* base address */
-                  0xFFFFF,              /* limit (4GB in 4K pages) */
-                  GDT_ACCESS_PRESENT | GDT_ACCESS_RING_0 | GDT_ACCESS_CODE_SEGMENT | GDT_ACCESS_EXECUTABLE,
-                  GDT_FLAG_4K_GRANULARITY | GDT_FLAG_32_BIT);
+                  0xFFFFFFFF,           /* limit (4GB) */
+                  0x9A,                 /* access: present, ring 0, code, executable, readable */
+                  0xCF);                /* gran: 4K, 32-bit */
 
     /* Kernel data segment: base=0, limit=4GB, present, ring 0, writable */
     gdt_set_entry(GDT_DATA,
                   0,                    /* base address */
-                  0xFFFFF,              /* limit (4GB in 4K pages) */
-                  GDT_ACCESS_PRESENT | GDT_ACCESS_RING_0 | GDT_ACCESS_DATA_SEGMENT | GDT_ACCESS_READABLE,
-                  GDT_FLAG_4K_GRANULARITY | GDT_FLAG_32_BIT);
+                  0xFFFFFFFF,           /* limit (4GB) */
+                  0x92,                 /* access: present, ring 0, data, writable */
+                  0xCF);                /* gran: 4K, 32-bit */
 
     /* Set GDT pointer and load */
     gdt_ptr.limit = sizeof(gdt) - 1;
