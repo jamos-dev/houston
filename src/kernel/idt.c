@@ -7,23 +7,21 @@
 /* IDT table — 256 entries */
 static struct idt_entry idt[IDT_ENTRIES];
 
-/* IDT pointer — для загрузки через lidt */
+/* IDT pointer for lidt */
 struct idt_ptr idt_ptr;
 
-/* ASM stubs — extern для interrupt gate обработчиков
- *
- * Имена stub'ов используют мнемоники исключений (Intel architecture):
- *   de  — Divide Error (vector 0)
- *   ud  — Invalid Opcode / Undefined Instruction (vector 6)
- *   gp  — General Protection Fault (vector 13)
- *   pf  — Page Fault (vector 14)
+/* ASM stubs for exception handlers:
+ * de — Divide Error (vector 0)
+ * ud — Invalid Opcode (vector 6)
+ * gp — General Protection Fault (vector 13)
+ * pf — Page Fault (vector 14)
  */
 extern void idt_stub_de(void);
 extern void idt_stub_ud(void);
 extern void idt_stub_gp(void);
 extern void idt_stub_pf(void);
 
-/* ASM stub вызывает эту функцию */
+/* Called by ASM stubs */
 extern void idt_handler(struct interrupt_frame *frame, unsigned int vector);
 
 /* Set a single IDT entry */
@@ -35,7 +33,7 @@ static void idt_set_gate(unsigned char vector, unsigned int base, unsigned short
     idt[vector].type_attr   = attr;
 }
 
-/* C-обработчики исключений */
+/* Exception handlers */
 static void divide_error_handler(struct interrupt_frame *frame) {
     printk("FATAL: Divide Error (Vector 0)\n");
     printk("  EIP: 0x%x  SS: 0x%x  EFLAGS: 0x%x\n",
@@ -64,12 +62,7 @@ static void page_fault_handler(struct interrupt_frame *frame) {
     cpu_halt();
 }
 
-/* Main interrupt handler — вызывается из ASM stub
- *
- * Аргументы (на стеке):
- *   [esp+0]  — vector (push'нут ASM stub'ом)
- *   [esp+4]  — pointer на interrupt_frame
- */
+/* Dispatch exceptions by vector number */
 void idt_handler(struct interrupt_frame *frame, unsigned int vector) {
     switch (vector) {
         case 0:  divide_error_handler(frame); break;
@@ -83,7 +76,7 @@ void idt_handler(struct interrupt_frame *frame, unsigned int vector) {
     }
 }
 
-/* Initialize IDT */
+/* Initialize and load IDT */
 void idt_init(void) {
     printk("Initializing IDT...\n");
 
