@@ -105,7 +105,7 @@ void pic_init(void) {
     /* Register timer handler for IRQ0 (PIT) */
     pic_register_handler(0, timer_handler);
 
-    printk("PIC initialized OK (master+slave)\n");
+    printk("PIC initialized OK\n");
 }
 
 void pic_mask_irq(unsigned int irq) {
