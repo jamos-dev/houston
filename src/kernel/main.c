@@ -3,6 +3,7 @@
 #include "vga.h"
 #include "gdt.h"
 #include "idt.h"
+#include "pit.h"
 #include "printk.h"
 #include "multiboot.h"
 #include "pic.h"
@@ -32,6 +33,9 @@ void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
 
     /* Register PIC handlers in IDT */
     idt_register_pic();
+
+    /* Initialize PIT (Programmable Interval Timer) */
+    pit_init();
 
     /* Halt loop */
     cpu_halt();

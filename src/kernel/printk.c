@@ -4,11 +4,10 @@
 #include "vga.h"
 #include "io.h"
 
-/* Variadic argument handling for i386 freestanding */
-typedef char *va_list;
-#define va_start(ap, arg) ((ap) = ((va_list)((char *)&(arg) + sizeof(arg))))
-#define va_arg(ap, type) (*(type *)((ap += sizeof(type)) - sizeof(type)))
-#define va_end(ap) ((ap) = 0)
+/* Use standard variadic argument macros from <stdarg.h>.
+ * GCC provides these for freestanding i386 without libc.
+ */
+#include <stdarg.h>
 
 /* Write a single character via printk */
 static void printk_putchar(char c) {
@@ -40,22 +39,28 @@ static void printk_hex(unsigned int value, unsigned int digits) {
     printk_putstring(buf);
 }
 
-/* Print decimal number (unsigned) */
+/* Print decimal number (unsigned).
+ * Start writing at index 9, leave buf[10] as '\0'.
+ * This prevents the first digit from overwriting the terminator.
+ */
 static void printk_decimal(unsigned int value) {
     char buf[11];
-    int i = 10;
+    int i = 9;
+
     buf[10] = '\0';
 
     do {
         buf[i--] = '0' + (value % 10);
         value /= 10;
     } while (value > 0);
-    i++;
 
-    printk_putstring(buf + i);
+    printk_putstring(&buf[i + 1]);
 }
 
-/* Print signed decimal number */
+/* Print signed decimal number.
+ * GCC passes int as 4 bytes on i386, so we read as unsigned int
+ * and handle sign manually.
+ */
 static void printk_signed(int value) {
     if (value < 0) {
         printk_putchar('-');

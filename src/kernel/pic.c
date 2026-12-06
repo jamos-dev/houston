@@ -1,6 +1,7 @@
 /* Houston - PIC (8259A) initialization and management */
 
 #include "pic.h"
+#include "pit.h"
 #include "idt.h"
 #include "io.h"
 #include "printk.h"
@@ -102,6 +103,9 @@ void pic_init(void) {
      */
     outb(PIC1_DATA, 0x00);  /* unmask IRQ0-7 */
     outb(PIC2_DATA, 0x00);  /* unmask IRQ8-15 */
+
+    /* Register timer handler for IRQ0 (PIT) */
+    pic_register_handler(0, timer_handler);
 
     printk(" OK (master+slave)\n");
 }

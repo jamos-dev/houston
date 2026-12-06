@@ -36,7 +36,8 @@ C_SRCS := $(KERNEL_DIR)/main.c \
 	$(KERNEL_DIR)/gdt.c \
 	$(KERNEL_DIR)/printk.c \
 	$(KERNEL_DIR)/idt.c \
-	$(KERNEL_DIR)/pic.c
+	$(KERNEL_DIR)/pic.c \
+	$(KERNEL_DIR)/pit.c
 
 # Object files
 OBJ_DIR := build/obj
