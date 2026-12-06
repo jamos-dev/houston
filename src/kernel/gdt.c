@@ -23,8 +23,6 @@ static void gdt_set_entry(unsigned int num, unsigned int base, unsigned int limi
 
 /* Initialize GDT */
 void gdt_init(void) {
-    printk("Initializing GDT...\n");
-
     /* Null descriptor - not used, required by CPU */
     gdt_set_entry(GDT_NULL, 0, 0, 0, 0);
 
@@ -47,4 +45,5 @@ void gdt_init(void) {
     gdt_ptr.base  = (unsigned int)&gdt;
 
     gdt_load(&gdt_ptr);
+    printk("OK\n");
 }

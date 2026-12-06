@@ -22,11 +22,9 @@ void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
 
     /* Initialize GDT */
     gdt_init();
-    printk("GDT initialized OK\n");
 
     /* Initialize IDT */
     idt_init();
-    printk("IDT initialized OK\n");
 
     /* Initialize PIC (master + slave) */
     pic_init();

@@ -105,8 +105,6 @@ void idt_handler(struct interrupt_frame *frame, unsigned int vector) {
 
 /* Initialize and load IDT */
 void idt_init(void) {
-    printk("Initializing IDT...\n");
-
     /* Register exception handlers */
     idt_set_gate(IDT_VECTOR_DIVIDE_ERROR,      (unsigned int)idt_stub_de,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
     idt_set_gate(IDT_VECTOR_INVALID_OPCODE,    (unsigned int)idt_stub_ud,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
@@ -119,8 +117,7 @@ void idt_init(void) {
     idt_ptr.reserved = 0;
 
     idt_load(&idt_ptr);
-
-    printk("IDT initialized OK\n");
+    printk("OK\n");
 }
 
 /* Register PIC handlers in IDT[32..47]

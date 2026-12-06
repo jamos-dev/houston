@@ -47,8 +47,6 @@ void pic_handler(struct interrupt_frame *frame, unsigned int vector) {
 }
 
 void pic_init(void) {
-    printk("Initializing PIC...");
-
     /* Mask all IRQs before initialization to prevent spurious interrupts */
     outb(PIC1_DATA, 0xFF);
     outb(PIC2_DATA, 0xFF);
@@ -107,7 +105,7 @@ void pic_init(void) {
     /* Register timer handler for IRQ0 (PIT) */
     pic_register_handler(0, timer_handler);
 
-    printk(" OK (master+slave)\n");
+    printk("OK (master+slave)\n");
 }
 
 void pic_mask_irq(unsigned int irq) {

@@ -19,13 +19,10 @@ void timer_handler(void) {
 /* Initialize PIT channel 0 for 100 Hz square wave.
  * Writes command byte (mode 3) then 16-bit divisor. */
 void pit_init(void) {
-    printk("Initializing PIT...");
-
     outb(PIT_COMMAND, PIT_MODE);
     outb(PIT_CHANNEL0_DATA, PIT_DIVISOR & 0xFF);        /* LSB */
     outb(PIT_CHANNEL0_DATA, (PIT_DIVISOR >> 8) & 0xFF); /* MSB */
-
-    printk(" OK (%d Hz)\n", PIT_HZ);
+    printk("OK (%d Hz)\n", PIT_HZ);
 }
 
 /* Spin-wait delay in milliseconds using tick_count.
