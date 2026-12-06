@@ -117,7 +117,7 @@ void idt_init(void) {
     idt_ptr.reserved = 0;
 
     idt_load(&idt_ptr);
-    printk("OK\n");
+    printk("IDT initialized OK\n");
 }
 
 /* Register PIC handlers in IDT[32..47]

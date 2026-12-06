@@ -22,7 +22,7 @@ void pit_init(void) {
     outb(PIT_COMMAND, PIT_MODE);
     outb(PIT_CHANNEL0_DATA, PIT_DIVISOR & 0xFF);        /* LSB */
     outb(PIT_CHANNEL0_DATA, (PIT_DIVISOR >> 8) & 0xFF); /* MSB */
-    printk("OK (%d Hz)\n", PIT_HZ);
+    printk("PIT initialized OK (%d Hz)\n", PIT_HZ);
 }
 
 /* Spin-wait delay in milliseconds using tick_count.

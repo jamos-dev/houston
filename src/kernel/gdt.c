@@ -45,5 +45,5 @@ void gdt_init(void) {
     gdt_ptr.base  = (unsigned int)&gdt;
 
     gdt_load(&gdt_ptr);
-    printk("OK\n");
+    printk("GDT initialized OK\n");
 }
