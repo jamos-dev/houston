@@ -4,17 +4,12 @@
 #include "vga.h"
 #include "io.h"
 
-/* Use standard variadic argument macros from <stdarg.h>.
- * GCC provides these for freestanding i386 without libc.
- */
 #include <stdarg.h>
 
-/* Write a single character via printk */
 static void printk_putchar(char c) {
     vga_putchar(c);
 }
 
-/* Write a string via printk */
 static void printk_putstring(const char *s) {
     while (*s) {
         printk_putchar(*s);
@@ -22,13 +17,11 @@ static void printk_putstring(const char *s) {
     }
 }
 
-/* Convert a digit to character */
 static char hex_digit(unsigned int n) {
     if (n <= 9) return '0' + n;
     return 'a' + (n - 10);
 }
 
-/* Print hex number with fixed width */
 static void printk_hex(unsigned int value, unsigned int digits) {
     char buf[9];
     int i;
@@ -39,10 +32,32 @@ static void printk_hex(unsigned int value, unsigned int digits) {
     printk_putstring(buf);
 }
 
-/* Print decimal number (unsigned).
- * Start writing at index 9, leave buf[10] as '\0'.
- * This prevents the first digit from overwriting the terminator.
- */
+static void printk_decimal_padded(unsigned int value, unsigned int digits) {
+    char buf[11];
+    int i;
+    unsigned int tmp = value;
+    int count = 0;
+
+    if (tmp == 0) {
+        count = 1;
+    } else {
+        while (tmp > 0) {
+            count++;
+            tmp /= 10;
+        }
+    }
+
+    for (i = digits - 1; i >= count; i--) {
+        buf[digits - 1 - i] = '0';
+    }
+    for (; i >= 0; i--) {
+        buf[digits - 1 - i] = '0' + (value % 10);
+        value /= 10;
+    }
+    buf[digits] = '\0';
+    printk_putstring(buf);
+}
+
 static void printk_decimal(unsigned int value) {
     char buf[11];
     int i = 9;
@@ -57,10 +72,6 @@ static void printk_decimal(unsigned int value) {
     printk_putstring(&buf[i + 1]);
 }
 
-/* Print signed decimal number.
- * GCC passes int as 4 bytes on i386, so we read as unsigned int
- * and handle sign manually.
- */
 static void printk_signed(int value) {
     if (value < 0) {
         printk_putchar('-');
@@ -70,13 +81,11 @@ static void printk_signed(int value) {
     }
 }
 
-/* Print a pointer/address */
 static void printk_ptr(void *ptr) {
     printk_putstring("0x");
     printk_hex((unsigned int)ptr, 8);
 }
 
-/* Formatted print */
 int printk(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -84,6 +93,15 @@ int printk(const char *fmt, ...) {
     while (*fmt) {
         if (*fmt == '%') {
             fmt++;
+
+            unsigned int width = 0;
+            int has_width = 0;
+            while (*fmt >= '0' && *fmt <= '9') {
+                has_width = 1;
+                width = width * 10 + (*fmt - '0');
+                fmt++;
+            }
+
             switch (*fmt) {
             case 's': {
                 const char *s = va_arg(ap, const char *);
@@ -97,12 +115,17 @@ int printk(const char *fmt, ...) {
             }
             case 'u': {
                 unsigned int val = va_arg(ap, unsigned int);
-                printk_decimal(val);
+                if (has_width && width > 0) {
+                    printk_decimal_padded(val, width);
+                } else {
+                    printk_decimal(val);
+                }
                 break;
             }
             case 'x': {
                 unsigned int val = va_arg(ap, unsigned int);
-                printk_hex(val, 8);
+                unsigned int digits = has_width ? width : 8;
+                printk_hex(val, digits);
                 break;
             }
             case 'p': {
