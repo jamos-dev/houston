@@ -3,6 +3,7 @@
 #ifndef PIC_H
 #define PIC_H
 
+#include <stdint.h>
 #include "idt.h"
 
 /* Master PIC (IRQ0-7) */
@@ -25,19 +26,11 @@
 /* IRQ handler function type */
 typedef void (*irq_handler_t)(void);
 
-/* Initialize both master and slave PIC */
 void pic_init(void);
-
-/* Mask (disable) a specific IRQ */
-void pic_mask_irq(unsigned int irq);
-
-/* Unmask (enable) a specific IRQ */
-void pic_unmask_irq(unsigned int irq);
-
-/* Called by ASM stubs when an IRQ fires */
-void pic_handler(struct interrupt_frame *frame, unsigned int vector);
-
-/* Send EOI to the correct PIC for the given IRQ */
-void pic_send_eoi(unsigned int irq);
+void pic_mask_irq(uint32_t irq);
+void pic_unmask_irq(uint32_t irq);
+void pic_handler(struct interrupt_frame *frame, uint32_t vector);
+void pic_send_eoi(uint32_t irq);
+void pic_register_handler(uint32_t irq, irq_handler_t handler);
 
 #endif /* PIC_H */

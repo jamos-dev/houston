@@ -3,8 +3,10 @@
 #ifndef VGA_H
 #define VGA_H
 
+#include <stdint.h>
+
 /* VGA text mode memory */
-#define VGA_VIDEO_MEM  ((volatile unsigned short *)0xB8000)
+#define VGA_VIDEO_MEM  ((volatile uint16_t *)0xB8000)
 
 /* VGA dimensions */
 #define VGA_COLS  80
@@ -35,8 +37,8 @@
 #define VGA_COLOR(fg, bg)     (((fg) << 4) | (bg))
 
 /* Cursor position */
-void vga_set_cursor(unsigned int pos);
-unsigned int vga_get_cursor(void);
+void vga_set_cursor(uint32_t pos);
+uint32_t vga_get_cursor(void);
 
 /* Character output */
 void vga_putchar(char c);
@@ -47,6 +49,6 @@ void vga_clear(void);
 void vga_scroll(void);
 
 /* Cursor position */
-void vga_goto(unsigned int row, unsigned int col);
+void vga_goto(uint32_t row, uint32_t col);
 
 #endif /* VGA_H */

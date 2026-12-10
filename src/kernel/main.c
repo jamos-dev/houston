@@ -1,5 +1,7 @@
 /* Houston - Kernel main entry point */
 
+#include <stdint.h>
+
 #include "vga.h"
 #include "gdt.h"
 #include "idt.h"
@@ -9,7 +11,7 @@
 #include "pic.h"
 #include "cpu.h"
 
-void kernel_main(unsigned int magic, struct multiboot_info *mbi) {
+void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     /* Verify multiboot magic */
     if (magic != MULTIBOOT_MAGIC) {
         cpu_halt();

@@ -3,36 +3,38 @@
 #ifndef IDT_H
 #define IDT_H
 
+#include <stdint.h>
+
 /* IDT entry — 8 bytes */
 struct idt_entry {
-    unsigned short base_low;    /* Base 15..0 */
-    unsigned short selector;    /* GDT selector */
-    unsigned char zero;         /* Always 0 */
-    unsigned char type_attr;    /* Gate type + attributes */
-    unsigned short base_high;   /* Base 31..16 */
+    uint16_t base_low;    /* Base 15..0 */
+    uint16_t selector;    /* GDT selector */
+    uint8_t zero;         /* Always 0 */
+    uint8_t type_attr;    /* Gate type + attributes */
+    uint16_t base_high;   /* Base 31..16 */
 } __attribute__((packed));
 
 /* IDT pointer for lidt instruction — 6 bytes */
 struct idt_ptr {
-    unsigned short limit;       /* IDT size - 1 */
-    unsigned int base;          /* Base address */
-    unsigned int reserved;      /* Reserved, must be 0 */
+    uint16_t limit;       /* IDT size - 1 */
+    uint32_t base;        /* Base address */
+    uint32_t reserved;    /* Reserved, must be 0 */
 } __attribute__((packed));
 
 /* Interrupt frame — stack layout when entering C handler.
  * ESP points to EFLAGS (top of stack).
  */
 struct interrupt_frame {
-    unsigned int eflags;        /* [ESP+0] — pushfd */
-    unsigned int ss;            /* [ESP+4] — push ss */
-    unsigned int eip;           /* [ESP+8] — EIP at interrupt time */
-    unsigned int eax;           /* [ESP+12] — original EAX */
-    unsigned int ecx;           /* [ESP+16] — original ECX */
-    unsigned int edx;           /* [ESP+20] — original EDX */
-    unsigned int ebx;           /* [ESP+24] — original EBX */
-    unsigned int ebp;           /* [ESP+28] — original EBP */
-    unsigned int esi;           /* [ESP+32] — original ESI */
-    unsigned int edi;           /* [ESP+36] — original EDI */
+    uint32_t eflags;        /* [ESP+0] — pushfd */
+    uint32_t ss;            /* [ESP+4] — push ss */
+    uint32_t eip;           /* [ESP+8] — EIP at interrupt time */
+    uint32_t eax;           /* [ESP+12] — original EAX */
+    uint32_t ecx;           /* [ESP+16] — original ECX */
+    uint32_t edx;           /* [ESP+20] — original EDX */
+    uint32_t ebx;           /* [ESP+24] — original EBX */
+    uint32_t ebp;           /* [ESP+28] — original EBP */
+    uint32_t esi;           /* [ESP+32] — original ESI */
+    uint32_t edi;           /* [ESP+36] — original EDI */
 };
 
 /* Gate type attributes:
