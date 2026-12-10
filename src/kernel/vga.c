@@ -11,8 +11,9 @@
 static unsigned int vga_cursor_pos = 0;
 
 void vga_set_cursor(unsigned int pos) {
-    if (pos > VGA_ROWS * VGA_COLS) {
-        pos = VGA_ROWS * VGA_COLS;
+    /* Clamp to last valid character position on screen (row 24, col 79 = 1999) */
+    if (pos > (VGA_ROWS * VGA_COLS) - 1) {
+        pos = (VGA_ROWS * VGA_COLS) - 1;
     }
 
     /* Send high byte */
@@ -71,7 +72,8 @@ void vga_putchar(char c) {
     default:
         if (vga_cursor_pos >= VGA_ROWS * VGA_COLS) {
             vga_scroll();
-            vga_cursor_pos = VGA_ROWS * VGA_COLS - 2;
+            /* Cursor should be at the beginning of the last line (row 24, col 0) */
+            vga_cursor_pos = (VGA_ROWS - 1) * VGA_COLS;
         }
         vga[vga_cursor_pos] = ((unsigned short)VGA_COLOR_LIGHT_GRAY << 8) | (unsigned char)c;
         vga_cursor_pos += 1;
@@ -91,7 +93,7 @@ void vga_putstring(const char *s) {
 void vga_clear(void) {
     volatile unsigned short *vga = VGA_VIDEO_MEM;
     for (unsigned int i = 0; i < VGA_ROWS * VGA_COLS; i++) {
-        vga[i] = ((unsigned short)VGA_COLOR_BLACK << 8);
+        vga[i] = ((unsigned short)VGA_COLOR_BLACK << 8) | ' ';
     }
     vga_cursor_pos = 0;
     vga_update_cursor();
@@ -106,10 +108,11 @@ void vga_scroll(void) {
         vga[i] = vga[i + VGA_COLS];
     }
 
-    /* Clear last line */
+    /* Clear last line with spaces (not null characters) */
     for (i = (VGA_ROWS - 1) * VGA_COLS; i < VGA_ROWS * VGA_COLS; i++) {
-        vga[i] = ((unsigned short)VGA_COLOR_BLACK << 8);
+        vga[i] = ((unsigned short)VGA_COLOR_BLACK << 8) | ' ';
     }
 
-    vga_cursor_pos -= VGA_COLS;
+    /* After scrolling, cursor must be at the beginning of the last line */
+    vga_cursor_pos = (VGA_ROWS - 1) * VGA_COLS;
 }
