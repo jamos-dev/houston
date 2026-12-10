@@ -22,3 +22,28 @@ void *memcpy(void *dst, const void *src, unsigned int n) {
     }
     return dst;
 }
+
+/* Return length of string s */
+unsigned int strlen(const char *s) {
+    unsigned int len = 0;
+    while (s[len] != '\0') {
+        len++;
+    }
+    return len;
+}
+
+/* Compare s1 and s2 up to n bytes. Return <0, 0, or >0 */
+int strncmp(const char *s1, const char *s2, unsigned int n) {
+    unsigned int i;
+    for (i = 0; i < n; i++) {
+        unsigned char c1 = (unsigned char)s1[i];
+        unsigned char c2 = (unsigned char)s2[i];
+        if (c1 != c2) {
+            return (int)c1 - (int)c2;
+        }
+        if (c1 == '\0') {
+            return 0;
+        }
+    }
+    return 0;
+}
