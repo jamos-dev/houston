@@ -12,15 +12,9 @@
 #include "cpu.h"
 
 void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
-    /* Verify multiboot magic */
-    if (magic != MULTIBOOT_MAGIC) {
-        cpu_halt();
-    }
-
     /* Clear screen and print welcome message */
     vga_clear();
     printk("Houston Kernel v0.1\n");
-    printk("Multiboot loaded OK\n");
 
     /* Initialize GDT */
     gdt_init();
@@ -36,6 +30,16 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
 
     /* Initialize PIT (Programmable Interval Timer) */
     pit_init();
+
+    /* Initialize and print Multiboot information */
+    if (multiboot_init(magic, (uint32_t)(uintptr_t)mbi) != 0) {
+        printk("FATAL: Multiboot initialization failed\n");
+        cpu_halt();
+    }
+
+    multiboot_print_info((const struct multiboot_info *)(uintptr_t)mbi);
+    multiboot_print_mmap((const struct multiboot_info *)(uintptr_t)mbi);
+    multiboot_print_modules((const struct multiboot_info *)(uintptr_t)mbi);
 
     /* Halt loop */
     cpu_halt();

@@ -6,7 +6,7 @@ extern kernel_main
 section .multiboot_header
 align 4
     dd 0x1badb002        ; Multiboot magic
-    dd 0x00000003        ; Multiboot flags (video + memory info)
+    dd 0x00000003        ; Multiboot flags: align modules, request memory info
     dd -(0x1badb002 + 0x00000003)  ; Checksum (magic + flags + checksum = 0)
 
 section .text.global.entry
