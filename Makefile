@@ -38,7 +38,10 @@ C_SRCS := $(KERNEL_DIR)/main.c \
 	$(KERNEL_DIR)/idt.c \
 	$(KERNEL_DIR)/pic.c \
 	$(KERNEL_DIR)/pit.c \
-	$(KERNEL_DIR)/multiboot.c
+	$(KERNEL_DIR)/multiboot.c \
+	$(KERNEL_DIR)/string.c \
+	$(KERNEL_DIR)/memory/pmm.c \
+	$(KERNEL_DIR)/memory/multiboot_memory.c
 
 # Object files
 OBJ_DIR := build/obj
@@ -54,7 +57,7 @@ LINKER_SCRIPT := linker.ld
 all: build
 
 dirs:
-	@mkdir -p build $(OBJ_DIR) $(OBJ_DIR)/arch/i386 $(OBJ_DIR)/kernel $(OBJ_DIR)/drivers
+	@mkdir -p build $(OBJ_DIR) $(OBJ_DIR)/arch/i386 $(OBJ_DIR)/kernel $(OBJ_DIR)/kernel/memory $(OBJ_DIR)/drivers
 
 build: dirs $(KERNEL_ELF)
 
@@ -67,9 +70,14 @@ $(OBJ_DIR)/%.o: $(ARCH_DIR)/%.asm
 	@echo "ASM $< -> $@"
 	$(AS) $(ASFLAGS) $< -o $@
 
+$(OBJ_DIR)/memory/%.o: $(KERNEL_DIR)/memory/%.c
+	@mkdir -p $(OBJ_DIR)/memory
+	@echo "CC $< -> $@"
+	$(CC) $(CFLAGS) -I$(KERNEL_DIR)/include -c $< -o $@
+
 $(OBJ_DIR)/%.o: $(KERNEL_DIR)/%.c
 	@echo "CC $< -> $@"
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -I$(KERNEL_DIR)/include -c $< -o $@
 
 ISOFS_DIR := build/isofs
 
