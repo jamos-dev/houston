@@ -8,21 +8,12 @@
 
 #include <stdint.h>
 
-/* --- External symbols from linker script --- */
 extern char _kernel_start;
 extern char _kernel_end;
 
-/* --- Bitmap storage (in BSS) --- */
-/* Usage bitmap: 1 = frame allocated, 0 = frame free */
 static uint8_t pmm_usage_bitmap[PMM_BITMAP_SIZE];
-
-/* Reservation bitmap: 1 = frame reserved, 0 = frame not reserved */
 static uint8_t pmm_reservation_bitmap[PMM_BITMAP_SIZE];
-
-/* Statistics counters */
 static uint32_t pmm_used_frames = 0;
-
-/* --- Helper functions --- */
 
 static inline void bitmap_set(uint8_t *bitmap, uint32_t frame_index)
 {
@@ -58,33 +49,27 @@ bool pmm_reserve_region(uint64_t start, uint64_t length)
     uint32_t end_frame;
     uint32_t i;
 
-    /* Reject zero length */
     if (length == 0) {
         return false;
     }
 
-    /* Align start down, end up to page boundaries */
     aligned_start = align_down(start, PMM_PAGE_SIZE);
     aligned_end = align_up(start + length, PMM_PAGE_SIZE);
 
-    /* Cut to 4 GiB boundary */
     if (aligned_start >= PMM_MAX_PHYS_ADDR) {
-        return true; /* Already outside managed range */
+        return true;
     }
     if (aligned_end > PMM_MAX_PHYS_ADDR) {
         aligned_end = PMM_MAX_PHYS_ADDR;
     }
 
-    /* Skip if empty after alignment */
     if (aligned_start >= aligned_end) {
         return true;
     }
 
-    /* Convert to frame indices */
     start_frame = (uint32_t)(aligned_start / PMM_PAGE_SIZE);
     end_frame = (uint32_t)(aligned_end / PMM_PAGE_SIZE);
 
-    /* Set reservation bits */
     for (i = start_frame; i < end_frame; i++) {
         if (i < PMM_MAX_FRAMES) {
             bitmap_set(pmm_reservation_bitmap, i);
@@ -93,8 +78,6 @@ bool pmm_reserve_region(uint64_t start, uint64_t length)
 
     return true;
 }
-
-/* --- Public API --- */
 
 bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
 {
@@ -115,13 +98,11 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
 
     printk("[PMM] Initializing Physical Memory Manager\n");
 
-    /* Validate magic number */
     if (multiboot_magic != MULTIBOOT_MAGIC) {
         printk("[PMM] ERROR: Invalid Multiboot magic 0x%08x\n", multiboot_magic);
         return false;
     }
 
-    /* Get MBI structure */
     if (mbi_phys_addr == 0) {
         printk("[PMM] ERROR: Null MBI pointer\n");
         return false;
@@ -129,7 +110,6 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
 
     mbi = (struct multiboot_info *)(uintptr_t)mbi_phys_addr;
 
-    /* Validate memory map is available */
     if (!(mbi->flags & MULTIBOOT_INFO_MEM_MAP)) {
         printk("[PMM] ERROR: Memory map not available (flag not set)\n");
         return false;
@@ -153,17 +133,10 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
     printk("[PMM] Bitmap size:     %u bytes per bitmap (%u KiB total)\n",
            PMM_BITMAP_SIZE, PMM_BITMAP_SIZE * 2 / 1024);
 
-    /*
-     * Step 1: Initialize bitmaps.
-     * Reservation bitmap: 1 = reserved (cannot be allocated)
-     * Usage bitmap: 0 = not allocated
-     * A frame is FREE only when both bits are 0.
-     */
     memset(pmm_reservation_bitmap, 0x00, PMM_BITMAP_SIZE);
     memset(pmm_usage_bitmap, 0x00, PMM_BITMAP_SIZE);
     pmm_used_frames = 0;
 
-    /* Step 2: Parse mmap into available and reserved ranges */
     if (pmm_mmap_parse(mmap_addr, mmap_length,
                        available, &avail_count,
                        reserved, &reserved_count) != 0) {
@@ -174,12 +147,10 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
     printk("[PMM] Parsed %u available, %u reserved ranges\n",
            avail_count, reserved_count);
 
-    /* Step 3: Mark available pages as free (clear reservation bits) */
     for (i = 0; i < avail_count; i++) {
         base = available[i].base;
         end = available[i].end;
 
-        /* Only consider pages fully inside the range */
         aligned_start = align_up(base, PMM_PAGE_SIZE);
         aligned_end = align_down(end, PMM_PAGE_SIZE);
 
@@ -197,14 +168,6 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
         }
     }
 
-    /* Step 4: Reserve known used areas */
-    /*
-     * NOTE: First 1 MiB is NOT explicitly reserved here.
-     * It is already part of the available range and was freed above.
-     * In protected mode with GRUB, the real-mode code in low memory
-     * is no longer needed, so it can be used as normal RAM.
-     */
-
     printk("[PMM] Reserving kernel range...\n");
     pmm_reserve_region((uint64_t)(uintptr_t)&_kernel_start,
                        (uint64_t)(uintptr_t)&_kernel_end - (uint64_t)(uintptr_t)&_kernel_start);
@@ -219,7 +182,6 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
     printk("[PMM] Reserving mmap buffer...\n");
     pmm_reserve_region(mmap_addr, mmap_length);
 
-    /* Reserve command line if present */
     if (mbi->flags & MULTIBOOT_INFO_CMDLINE && mbi->cmdline != 0) {
         const char *cmdline = (const char *)(uintptr_t)mbi->cmdline;
         uint32_t cmdline_len = 0;
@@ -233,7 +195,6 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
         }
     }
 
-    /* Reserve bootloader name if present */
     if (mbi->flags & MULTIBOOT_INFO_BOOT_LOADER && mbi->boot_loader_name != 0) {
         const char *name = (const char *)(uintptr_t)mbi->boot_loader_name;
         uint32_t name_len = 0;
@@ -247,7 +208,6 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
         }
     }
 
-    /* Reserve each Multiboot module */
     if (mbi->flags & MULTIBOOT_INFO_MODS && mbi->mods_count > 0) {
         const struct multiboot_module *mods =
             (const struct multiboot_module *)(uintptr_t)mbi->mods_addr;
@@ -263,7 +223,6 @@ bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr)
         }
     }
 
-    /* Recalculate used frames after all reservations */
     pmm_used_frames = 0;
     for (uint32_t j = 0; j < PMM_MAX_FRAMES; j++) {
         if (bitmap_test(pmm_usage_bitmap, j) ||
@@ -283,7 +242,6 @@ uint32_t pmm_alloc_frame(void)
 {
     uint32_t i;
 
-    /* Find first free frame (usage==0 && reservation==0) */
     for (i = 0; i < PMM_MAX_FRAMES; i++) {
         if (!bitmap_test(pmm_usage_bitmap, i) &&
             !bitmap_test(pmm_reservation_bitmap, i)) {
@@ -293,7 +251,6 @@ uint32_t pmm_alloc_frame(void)
         }
     }
 
-    /* No free frames available */
     return PMM_INVALID_FRAME;
 }
 
@@ -301,30 +258,25 @@ bool pmm_free_frame(uint32_t physical_address)
 {
     uint32_t frame_index;
 
-    /* Check alignment */
     if (physical_address % PMM_PAGE_SIZE != 0) {
         printk("[PMM] ERROR: Frame not page-aligned: 0x%08x\n", physical_address);
         return false;
     }
 
-    /* physical_address is uint32_t, so it's always < 4 GiB */
     frame_index = physical_address / PMM_PAGE_SIZE;
 
-    /* Check if frame is allocated */
     if (!bitmap_test(pmm_usage_bitmap, frame_index)) {
         printk("[PMM] ERROR: Frame not allocated (double free?): 0x%08x\n",
                physical_address);
         return false;
     }
 
-    /* Check if frame is reserved (cannot free reserved frames) */
     if (bitmap_test(pmm_reservation_bitmap, frame_index)) {
         printk("[PMM] ERROR: Cannot free reserved frame: 0x%08x\n",
                physical_address);
         return false;
     }
 
-    /* Free the frame */
     bitmap_clear(pmm_usage_bitmap, frame_index);
     pmm_used_frames--;
 

@@ -31,33 +31,27 @@ int pmm_mmap_parse(uint32_t mmap_addr, uint32_t mmap_length,
     while ((const uint8_t *)entry + sizeof(uint32_t) < mmap_end) {
         uint32_t entry_size = entry->size;
 
-        /* Validate entry size */
         if (entry_size == 0 || entry_size < 20) {
             break;
         }
 
-        /* Check full entry fits within buffer */
         if ((const uint8_t *)entry + sizeof(uint32_t) + entry_size > mmap_end) {
             break;
         }
 
-        /* Compute range using uint64_t to avoid overflow */
         base = entry->addr;
         end = base + entry->len;
 
-        /* Skip ranges entirely above 4 GiB */
         if (base >= PMM_MAX_PHYS_ADDR) {
             entry = (const struct multiboot_mmap_entry *)
                 ((const uint8_t *)entry + sizeof(uint32_t) + entry_size);
             continue;
         }
 
-        /* Cut to 4 GiB boundary */
         if (end > PMM_MAX_PHYS_ADDR) {
             end = PMM_MAX_PHYS_ADDR;
         }
 
-        /* Only add non-empty ranges */
         if (base < end) {
             if (entry->type == MULTIBOOT_MEMORY_AVAILABLE) {
                 if (*avail_count < PMM_MAX_RANGES) {
@@ -74,7 +68,6 @@ int pmm_mmap_parse(uint32_t mmap_addr, uint32_t mmap_length,
             }
         }
 
-        /* Advance to next entry: skip 'size' field (4 bytes) + entry->size */
         entry = (const struct multiboot_mmap_entry *)
             ((const uint8_t *)entry + sizeof(uint32_t) + entry_size);
     }
