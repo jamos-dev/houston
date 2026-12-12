@@ -1,10 +1,10 @@
 /* Houston - Physical Memory Manager (PMM) */
 
-#include "memory/pmm.h"
-#include "memory/multiboot_memory.h"
-#include "../multiboot.h"
-#include "../printk.h"
-#include "../string.h"
+#include "kernel/memory/pmm.h"
+#include "kernel/memory/multiboot_memory.h"
+#include "kernel/boot/multiboot.h"
+#include "kernel/console/printk.h"
+#include "lib/string.h"
 
 #include <stdint.h>
 

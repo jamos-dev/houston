@@ -1,0 +1,77 @@
+.
+├── AGENTS.md
+├── build
+│   ├── houston.elf
+│   └── obj
+│       ├── arch
+│       │   └── i386
+│       ├── cpu.o
+│       ├── drivers
+│       ├── entry.o
+│       ├── gdt_entry.o
+│       ├── gdt.o
+│       ├── idt_entry.o
+│       ├── idt.o
+│       ├── io.o
+│       ├── kernel
+│       │   └── memory
+│       ├── main.o
+│       ├── memory
+│       │   ├── multiboot_memory.o
+│       │   └── pmm.o
+│       ├── multiboot.o
+│       ├── pic_entry.o
+│       ├── pic.o
+│       ├── pit.o
+│       ├── printk.o
+│       ├── string.o
+│       └── vga.o
+├── dir.txt
+├── docs
+│   ├── Houston_Multiboot1_Specification.md
+│   ├── Houston_PMM_Technical_Specification.md
+│   └── roadmap.md
+├── grub.cfg
+├── houston.iml
+├── linker.ld
+├── Makefile
+├── qemu_screenshot.py
+├── README.md
+└── src
+    ├── arch
+    │   └── i386
+    │       ├── cpu.asm
+    │       ├── entry.asm
+    │       ├── gdt_entry.asm
+    │       ├── idt_entry.asm
+    │       ├── io.asm
+    │       └── pic_entry.asm
+    └── kernel
+        ├── cpu.h
+        ├── gdt.c
+        ├── gdt.h
+        ├── idt.c
+        ├── idt.h
+        ├── include
+        │   └── memory
+        │       ├── multiboot_memory.h
+        │       └── pmm.h
+        ├── io.h
+        ├── main.c
+        ├── memory
+        │   ├── multiboot_memory.c
+        │   └── pmm.c
+        ├── multiboot.c
+        ├── multiboot.h
+        ├── pic.c
+        ├── pic.h
+        ├── pit.c
+        ├── pit.h
+        ├── printk.c
+        ├── printk.h
+        ├── string.c
+        ├── string.h
+        ├── vga.c
+        └── vga.h
+
+17 directories, 58 files

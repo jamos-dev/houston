@@ -1,11 +1,11 @@
 /* Houston - PIC (8259A) initialization and management */
 
-#include "pic.h"
-#include "pit.h"
-#include "idt.h"
-#include "io.h"
-#include "printk.h"
-#include "cpu.h"
+#include "arch/i386/pic.h"
+#include "arch/i386/pit.h"
+#include "arch/i386/idt.h"
+#include "arch/i386/io.h"
+#include "kernel/console/printk.h"
+#include "arch/i386/cpu.h"
 
 static irq_handler_t irq_handlers[PIC_MAX_IRQ + 1];
 

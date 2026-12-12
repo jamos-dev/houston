@@ -1,7 +1,7 @@
 /* Houston - Global Descriptor Table implementation */
 
-#include "gdt.h"
-#include "printk.h"
+#include "arch/i386/gdt.h"
+#include "kernel/console/printk.h"
 
 static struct gdt_entry gdt[GDT_ENTRIES];
 static struct gdt_ptr gdt_ptr;

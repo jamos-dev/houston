@@ -1,6 +1,6 @@
 /* Houston - freestanding string/memory utilities */
 
-#include "string.h"
+#include "lib/string.h"
 
 void *memset(void *dst, int c, size_t n) {
     uint8_t *p = (uint8_t *)dst;

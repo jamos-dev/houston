@@ -1,8 +1,8 @@
 /* Houston - Multiboot memory map parser for PMM */
 
-#include "memory/multiboot_memory.h"
-#include "memory/pmm.h"
-#include "../multiboot.h"
+#include "kernel/memory/multiboot_memory.h"
+#include "kernel/memory/pmm.h"
+#include "kernel/boot/multiboot.h"
 
 #include <stdint.h>
 

@@ -1,10 +1,10 @@
 /* Houston - PIT (Programmable Interval Timer) implementation */
 
-#include "pit.h"
-#include "pic.h"
-#include "io.h"
-#include "cpu.h"
-#include "printk.h"
+#include "arch/i386/pit.h"
+#include "arch/i386/pic.h"
+#include "arch/i386/io.h"
+#include "arch/i386/cpu.h"
+#include "kernel/console/printk.h"
 #include <stdint.h>
 
 /* Global tick counter, incremented on each IRQ0. */

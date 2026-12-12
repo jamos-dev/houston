@@ -19,14 +19,28 @@
 
 ```
 houston/
+├── include/
+│   ├── arch/i386/    # Заголовки архитектуры (GDT, IDT, PIC, PIT, IO, CPU)
+│   ├── kernel/       # Заголовки ядра (boot, memory, console)
+│   ├── drivers/      # Заголовки драйверов (VGA)
+│   └── lib/          # Заголовки библиотек (string)
 ├── src/
 │   ├── arch/i386/    # Архитектурно-зависимый код (ASM + C)
-│   ├── kernel/       # Ядро (консоль, память, scheduler, etc.)
-│   └── drivers/      # Драйверы устройств
+│   │   ├── boot/     # Entry point
+│   │   ├── cpu/      # CPU control
+│   │   ├── gdt/      # GDT
+│   │   ├── interrupts/# IDT, PIC stubs
+│   │   ├── io/       # I/O port access
+│   │   └── timer/    # PIT
+│   ├── kernel/       # Ядро (main, boot, memory, console)
+│   ├── drivers/      # Драйверы (VGA)
+│   └── lib/          # Библиотеки (string)
+├── boot/             # GRUB конфигурация
+├── linker/           # Linker script
+├── scripts/          # Вспомогательные скрипты
 ├── docs/             # Документация
-├── linker.ld         # Linker script
 ├── Makefile          # Сборка
-└── grub.cfg          # Конфигурация GRUB
+└── build/            # Результаты сборки (generated)
 ```
 
 ## Сборка и запуск

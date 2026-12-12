@@ -1,8 +1,8 @@
 /* Houston - Multiboot 1 information parser and memory map printer */
 
-#include "multiboot.h"
-#include "printk.h"
-#include "vga.h"
+#include "kernel/boot/multiboot.h"
+#include "kernel/console/printk.h"
+#include "drivers/video/vga.h"
 
 #include <stdint.h>
 

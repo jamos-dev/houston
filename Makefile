@@ -7,7 +7,8 @@ AS := nasm
 LD := $(CROSS_TOOLCHAIN)/bin/i686-elf-ld
 
 # Compiler flags
-CFLAGS := -m32 -ffreestanding -Wall -Wextra -fno-stack-protector -nostdlib
+CFLAGS := -m32 -ffreestanding -Wall -Wextra -fno-stack-protector -nostdlib \
+	-Iinclude -Iinclude/arch/i386 -Iinclude/kernel -Iinclude/drivers -Iinclude/lib
 ASFLAGS := -f elf32
 
 # Directories
@@ -25,39 +26,51 @@ ISO_FILE := build/houston.iso
 GRUB_DIR := /usr/lib/grub/i386-pc
 
 # Source files
-ASM_SRCS := $(ARCH_DIR)/entry.asm \
-	$(ARCH_DIR)/io.asm \
-	$(ARCH_DIR)/gdt_entry.asm \
-	$(ARCH_DIR)/cpu.asm \
-	$(ARCH_DIR)/idt_entry.asm \
-	$(ARCH_DIR)/pic_entry.asm
-C_SRCS := $(KERNEL_DIR)/main.c \
-	$(KERNEL_DIR)/vga.c \
-	$(KERNEL_DIR)/gdt.c \
-	$(KERNEL_DIR)/printk.c \
-	$(KERNEL_DIR)/idt.c \
-	$(KERNEL_DIR)/pic.c \
-	$(KERNEL_DIR)/pit.c \
-	$(KERNEL_DIR)/multiboot.c \
-	$(KERNEL_DIR)/string.c \
+ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
+	$(ARCH_DIR)/io/io.asm \
+	$(ARCH_DIR)/gdt/gdt_entry.asm \
+	$(ARCH_DIR)/cpu/cpu.asm \
+	$(ARCH_DIR)/interrupts/idt_entry.asm \
+	$(ARCH_DIR)/interrupts/pic_entry.asm
+C_SRCS := $(KERNEL_DIR)/core/main.c \
+	$(DRIVER_DIR)/video/vga.c \
+	$(ARCH_DIR)/gdt/gdt.c \
+	$(KERNEL_DIR)/console/printk.c \
+	$(ARCH_DIR)/interrupts/idt.c \
+	$(ARCH_DIR)/interrupts/pic.c \
+	$(ARCH_DIR)/timer/pit.c \
+	$(KERNEL_DIR)/boot/multiboot.c \
+	$(SRC_DIR)/lib/string.c \
 	$(KERNEL_DIR)/memory/pmm.c \
 	$(KERNEL_DIR)/memory/multiboot_memory.c
 
 # Object files
 OBJ_DIR := build/obj
 ASM_OBJS := $(patsubst $(ARCH_DIR)/%.asm,$(OBJ_DIR)/%.o,$(ASM_SRCS))
-C_OBJS := $(patsubst $(KERNEL_DIR)/%.c,$(OBJ_DIR)/%.o,$(C_SRCS))
+C_OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(C_SRCS))
 ALL_OBJS := $(ASM_OBJS) $(C_OBJS)
 
 # Linker script
-LINKER_SCRIPT := linker.ld
+LINKER_SCRIPT := linker/i386.ld
 
 .PHONY: all build run iso clean dirs
 
 all: build
 
 dirs:
-	@mkdir -p build $(OBJ_DIR) $(OBJ_DIR)/arch/i386 $(OBJ_DIR)/kernel $(OBJ_DIR)/kernel/memory $(OBJ_DIR)/drivers
+	@mkdir -p build $(OBJ_DIR) \
+		$(OBJ_DIR)/arch/i386/boot \
+		$(OBJ_DIR)/arch/i386/io \
+		$(OBJ_DIR)/arch/i386/cpu \
+		$(OBJ_DIR)/arch/i386/gdt \
+		$(OBJ_DIR)/arch/i386/interrupts \
+		$(OBJ_DIR)/arch/i386/timer \
+		$(OBJ_DIR)/kernel/core \
+		$(OBJ_DIR)/kernel/boot \
+		$(OBJ_DIR)/kernel/console \
+		$(OBJ_DIR)/kernel/memory \
+		$(OBJ_DIR)/drivers/video \
+		$(OBJ_DIR)/lib
 
 build: dirs $(KERNEL_ELF)
 
@@ -67,17 +80,13 @@ $(KERNEL_ELF): $(ALL_OBJS) $(LINKER_SCRIPT)
 	@echo "Build complete: $@"
 
 $(OBJ_DIR)/%.o: $(ARCH_DIR)/%.asm
+	@mkdir -p $(@D)
 	@echo "ASM $< -> $@"
 	$(AS) $(ASFLAGS) $< -o $@
 
-$(OBJ_DIR)/memory/%.o: $(KERNEL_DIR)/memory/%.c
-	@mkdir -p $(OBJ_DIR)/memory
+$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 	@echo "CC $< -> $@"
-	$(CC) $(CFLAGS) -I$(KERNEL_DIR)/include -c $< -o $@
-
-$(OBJ_DIR)/%.o: $(KERNEL_DIR)/%.c
-	@echo "CC $< -> $@"
-	$(CC) $(CFLAGS) -I$(KERNEL_DIR)/include -c $< -o $@
+	$(CC) $(CFLAGS) -c $< -o $@
 
 ISOFS_DIR := build/isofs
 
@@ -86,7 +95,7 @@ iso: build
 	rm -rf $(ISOFS_DIR)
 	mkdir -p $(ISOFS_DIR)/boot/grub
 	cp $(KERNEL_ELF) $(ISOFS_DIR)/boot/
-	cp grub.cfg $(ISOFS_DIR)/boot/grub/
+	cp boot/grub.cfg $(ISOFS_DIR)/boot/grub/
 	grub-mkrescue -o $(ISO_FILE) $(ISOFS_DIR) 2>&1
 	@echo "ISO created: $(ISO_FILE)"
 

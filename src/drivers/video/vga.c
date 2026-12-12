@@ -1,7 +1,7 @@
 /* Houston - VGA text mode console implementation */
 
-#include "vga.h"
-#include "io.h"
+#include "drivers/video/vga.h"
+#include "arch/i386/io.h"
 
 #define VGA_CURSOR_PORT_H  0x3D4
 #define VGA_CURSOR_PORT_L  0x3D5

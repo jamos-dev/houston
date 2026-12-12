@@ -1,8 +1,8 @@
 /* Houston - Formatted console output implementation */
 
-#include "printk.h"
-#include "vga.h"
-#include "io.h"
+#include "kernel/console/printk.h"
+#include "drivers/video/vga.h"
+#include "arch/i386/io.h"
 
 #include <stdarg.h>
 

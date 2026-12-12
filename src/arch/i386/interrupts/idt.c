@@ -1,9 +1,9 @@
 /* Houston - Interrupt Descriptor Table implementation */
 
-#include "idt.h"
-#include "pic.h"
-#include "printk.h"
-#include "cpu.h"
+#include "arch/i386/idt.h"
+#include "arch/i386/pic.h"
+#include "kernel/console/printk.h"
+#include "arch/i386/cpu.h"
 
 static struct idt_entry idt[IDT_ENTRIES];
 struct idt_ptr idt_ptr;

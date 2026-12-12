@@ -2,15 +2,15 @@
 
 #include <stdint.h>
 
-#include "vga.h"
-#include "gdt.h"
-#include "idt.h"
-#include "pit.h"
-#include "printk.h"
-#include "multiboot.h"
-#include "pic.h"
-#include "cpu.h"
-#include "memory/pmm.h"
+#include "drivers/video/vga.h"
+#include "arch/i386/gdt.h"
+#include "arch/i386/idt.h"
+#include "arch/i386/pit.h"
+#include "kernel/console/printk.h"
+#include "kernel/boot/multiboot.h"
+#include "arch/i386/pic.h"
+#include "arch/i386/cpu.h"
+#include "kernel/memory/pmm.h"
 
 void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     /* Clear screen and print welcome message */
