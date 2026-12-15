@@ -48,6 +48,10 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
         cpu_halt();
     }
 
+    int a = 3;
+    int b = 0;
+    int c = a / b;
+
     /* Halt loop */
     cpu_halt();
 }

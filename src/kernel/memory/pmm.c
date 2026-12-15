@@ -40,7 +40,6 @@ static inline uint64_t align_down(uint64_t value, uint64_t alignment)
     return value & ~(alignment - 1);
 }
 
-/* Reserve all frames overlapping [start, start + length) */
 bool pmm_reserve_region(uint64_t start, uint64_t length)
 {
     uint64_t aligned_start;
@@ -50,6 +49,10 @@ bool pmm_reserve_region(uint64_t start, uint64_t length)
     uint32_t i;
 
     if (length == 0) {
+        return false;
+    }
+
+    if (start > PMM_MAX_PHYS_ADDR || length > PMM_MAX_PHYS_ADDR - start) {
         return false;
     }
 

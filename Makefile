@@ -42,7 +42,8 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 	$(KERNEL_DIR)/boot/multiboot.c \
 	$(SRC_DIR)/lib/string.c \
 	$(KERNEL_DIR)/memory/pmm.c \
-	$(KERNEL_DIR)/memory/multiboot_memory.c
+	$(KERNEL_DIR)/memory/multiboot_memory.c \
+	$(SRC_DIR)/debug/debug.c
 
 # Object files
 OBJ_DIR := build/obj
@@ -70,7 +71,8 @@ dirs:
 		$(OBJ_DIR)/kernel/console \
 		$(OBJ_DIR)/kernel/memory \
 		$(OBJ_DIR)/drivers/video \
-		$(OBJ_DIR)/lib
+		$(OBJ_DIR)/lib \
+		$(OBJ_DIR)/debug
 
 build: dirs $(KERNEL_ELF)
 
@@ -102,6 +104,10 @@ iso: build
 run: iso
 	@echo "Starting QEMU..."
 	qemu-system-i386 -cdrom $(ISO_FILE) -m 64
+
+debug: iso
+	@echo "Staring QEMU for debug..."
+	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 -s -S
 
 clean:
 	@echo "Cleaning..."

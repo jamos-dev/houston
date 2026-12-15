@@ -5,6 +5,8 @@
 #include "kernel/console/printk.h"
 #include "arch/i386/cpu.h"
 
+#include "debug/debug.h"
+
 static struct idt_entry idt[IDT_ENTRIES];
 struct idt_ptr idt_ptr;
 
@@ -43,29 +45,33 @@ static void idt_set_gate(uint8_t vector, uint32_t base, uint16_t selector, uint8
 
 static void divide_error_handler(struct interrupt_frame *frame) {
     printk("FATAL: Divide Error (Vector 0)\n");
-    printk("  EIP: 0x%x  SS: 0x%x  EFLAGS: 0x%x\n",
-           frame->eip, frame->ss, frame->eflags);
+    printk("  EIP: 0x%x  EFLAGS: 0x%x\n",
+           frame->eip, frame->eflags);
+    debug_print_interrupt_frame(frame);
     cpu_halt();
 }
 
 static void invalid_opcode_handler(struct interrupt_frame *frame) {
     printk("FATAL: Invalid Opcode (Vector 6)\n");
-    printk("  EIP: 0x%x  SS: 0x%x  EFLAGS: 0x%x\n",
-           frame->eip, frame->ss, frame->eflags);
+    printk("  EIP: 0x%x  EFLAGS: 0x%x\n",
+           frame->eip, frame->eflags);
+    debug_print_interrupt_frame(frame);
     cpu_halt();
 }
 
 static void general_protection_handler(struct interrupt_frame *frame) {
     printk("FATAL: General Protection Fault (Vector 13)\n");
-    printk("  EIP: 0x%x  SS: 0x%x  EFLAGS: 0x%x\n",
-           frame->eip, frame->ss, frame->eflags);
+    printk("  EIP: 0x%x  EFLAGS: 0x%x\n",
+           frame->eip, frame->eflags);
+    debug_print_interrupt_frame(frame);
     cpu_halt();
 }
 
 static void page_fault_handler(struct interrupt_frame *frame) {
     printk("FATAL: Page Fault (Vector 14)\n");
-    printk("  EIP: 0x%x  SS: 0x%x  EFLAGS: 0x%x\n",
-           frame->eip, frame->ss, frame->eflags);
+    printk("  EIP: 0x%x  EFLAGS: 0x%x\n",
+           frame->eip, frame->eflags);
+    debug_print_interrupt_frame(frame);
     cpu_halt();
 }
 

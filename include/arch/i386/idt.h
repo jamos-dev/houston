@@ -21,28 +21,24 @@ struct idt_ptr {
     uint32_t reserved;    /* Reserved, must be 0 */
 } __attribute__((packed));
 
-/* Interrupt frame — stack layout when entering C handler.
- * ESP points to EFLAGS (top of stack).
- */
+/* Interrupt frame */
 struct interrupt_frame {
-    uint32_t eflags;        /* [ESP+0] — pushfd */
-    uint32_t ss;            /* [ESP+4] — push ss */
-    uint32_t eip;           /* [ESP+8] — EIP at interrupt time */
-    uint32_t eax;           /* [ESP+12] — original EAX */
-    uint32_t ecx;           /* [ESP+16] — original ECX */
-    uint32_t edx;           /* [ESP+20] — original EDX */
-    uint32_t ebx;           /* [ESP+24] — original EBX */
-    uint32_t ebp;           /* [ESP+28] — original EBP */
-    uint32_t esi;           /* [ESP+32] — original ESI */
-    uint32_t edi;           /* [ESP+36] — original EDI */
+    uint32_t edi;
+    uint32_t esi;
+    uint32_t ebp;
+    uint32_t esp_orig;
+    uint32_t ebx;
+    uint32_t edx;
+    uint32_t ecx;
+    uint32_t eax;
+    uint32_t vector;
+    uint32_t err;
+    uint32_t eip;
+    uint32_t cs;
+    uint32_t eflags;
+    uint32_t esp;
 };
 
-/* Gate type attributes:
- * Bit 7 (P):    Present = 1
- * Bits 6-5 (DPL): 00 = Ring 0
- * Bit 4 (S):    0 = gate descriptor
- * Bits 3-0 (Type): 1110 = interrupt gate, 1111 = trap gate
- */
 #define IDT_INT_GATE_RING0    0x8E  /* Interrupt gate, Ring 0 */
 #define IDT_TRAP_GATE_RING0   0x8F  /* Trap gate, Ring 0 */
 
