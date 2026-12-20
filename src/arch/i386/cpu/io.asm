@@ -13,11 +13,11 @@ inb:
     ret
 
 ; void outb(unsigned short port, unsigned char val)
-; Arguments: [esp+4] = port, [esp+6] = val
+; Arguments: [esp+4] = port, [esp+8] = val
 outb:
     movzx eax, word [esp+4]   ; eax = port
     mov dx, ax
-    mov al, byte [esp+6]      ; al = val
+    mov al, byte [esp+8]      ; al = val
     out dx, al
     ret
 
