@@ -1,7 +1,8 @@
-; Houston - Enable classic 32-bit paging
+; Houston - i386 paging control registers
 
 section .text
 global paging_enable
+global paging_read_cr2
 
 ; cdecl: [esp + 4] = aligned physical page directory address, no return value.
 ; Requires protected mode and identity-mapped code and stack.
@@ -13,4 +14,9 @@ paging_enable:
     mov eax, cr0
     or eax, 1 << 31       ; CR0.PG
     mov cr0, eax
+    ret
+
+; cdecl: no arguments. EAX returns the linear address of the last page fault.
+paging_read_cr2:
+    mov eax, cr2
     ret

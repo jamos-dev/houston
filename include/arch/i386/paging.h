@@ -63,6 +63,8 @@ static inline uint32_t paging_entry_address(uint32_t entry)
 /* NASM, cdecl. The directory must map the running code and stack. */
 extern void paging_enable(uint32_t directory_phys);
 
+extern uint32_t paging_read_cr2(void);
+
 /* Call once after PMM initialization to set up and enable paging. */
 void paging_init(void);
 

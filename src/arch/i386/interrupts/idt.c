@@ -1,11 +1,16 @@
 /* Houston - Interrupt Descriptor Table implementation */
 
 #include "arch/i386/idt.h"
+#include "arch/i386/paging.h"
 #include "arch/i386/pic.h"
 #include "kernel/console/printk.h"
 #include "arch/i386/cpu.h"
 
 #include "debug/debug.h"
+
+#define PAGE_FAULT_PRESENT  (1u << 0)
+#define PAGE_FAULT_WRITE    (1u << 1)
+#define PAGE_FAULT_USER     (1u << 2)
 
 static struct idt_entry idt[IDT_ENTRIES];
 struct idt_ptr idt_ptr;
@@ -67,10 +72,20 @@ static void general_protection_handler(struct interrupt_frame *frame) {
 }
 
 static void page_fault_handler(struct interrupt_frame *frame) {
-    printk("FATAL: Page Fault (Vector 14)\n");
-    printk("  EIP: 0x%x  EFLAGS: 0x%x\n",
-           frame->eip, frame->eflags);
-    debug_print_interrupt_frame(frame);
+    uint32_t address = paging_read_cr2();
+    uint32_t error = frame->err;
+
+    printk("FATAL: Page Fault (Vector 14)\n\n");
+    printk("[PF] Address:    0x%08x\n", address);
+    printk("[PF] Error code: 0x%08x\n", error);
+    printk("[PF] EIP:        0x%08x\n", frame->eip);
+    printk("[PF] CS:         0x%08x\n", frame->cs);
+    printk("[PF] EFLAGS:     0x%08x\n\n", frame->eflags);
+    printk("[PF] Reason: %s\n", (error & PAGE_FAULT_PRESENT)
+           ? "Protection violation" : "Page not present");
+    printk("[PF] Access: %s\n", (error & PAGE_FAULT_WRITE) ? "Write" : "Read");
+    printk("[PF] Mode:   %s\n\n", (error & PAGE_FAULT_USER) ? "User" : "Supervisor");
+    printk("[PF] System halted\n");
     cpu_halt();
 }
 
