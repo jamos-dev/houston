@@ -91,6 +91,43 @@ static bool paging_verify_recursive_mapping(void)
     return true;
 }
 
+bool paging_release_empty_table(uint32_t directory_index)
+{
+    if (directory_index == 0 || directory_index >= PAGING_RECURSIVE_INDEX) {
+        return false;
+    }
+
+    volatile page_directory_t *directory = paging_get_directory();
+    pde_t pde = directory->entries[directory_index];
+    if (!(pde & PAGING_PRESENT) || !(pde & PAGING_WRITABLE) ||
+        (pde & (PAGING_USER | PAGING_PDE_PS))) {
+        return false;
+    }
+
+    volatile page_table_t *table = paging_get_table(directory_index);
+    if (table == NULL) {
+        return false;
+    }
+
+    for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; ++i) {
+        if (table->entries[i] != 0) {
+            return false;
+        }
+    }
+
+    uint32_t phys = paging_entry_address(pde);
+    directory->entries[directory_index] = 0;
+    paging_flush_tlb();
+
+    if (!pmm_free_frame(phys)) {
+        directory->entries[directory_index] = pde;
+        paging_flush_tlb();
+        return false;
+    }
+
+    return true;
+}
+
 void paging_init(void)
 {
     printk("[PAGING] Initializing\n");

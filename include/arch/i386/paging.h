@@ -102,6 +102,13 @@ extern void paging_flush_tlb(void);
  */
 volatile page_table_t *paging_create_table(uint32_t directory_index);
 
+/* Requires active recursive paging. Release a table created by
+ * paging_create_table() at index 1..1022 only if all entries are zero.
+ * On success Paging returns the frame to PMM and table pointers expire.
+ * Returns false if validation or frame release fails.
+ */
+bool paging_release_empty_table(uint32_t directory_index);
+
 /* Call once after PMM initialization to set up and enable paging. */
 void paging_init(void);
 
