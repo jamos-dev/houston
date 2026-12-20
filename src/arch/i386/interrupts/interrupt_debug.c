@@ -1,6 +1,6 @@
 /* Houston - Interrupt frame debugger implementation */
 
-#include "debug/debug.h"
+#include "arch/i386/interrupt_debug.h"
 #include "kernel/console/printk.h"
 
 void debug_print_interrupt_frame(const struct interrupt_frame *frame) {

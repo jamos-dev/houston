@@ -32,7 +32,7 @@ ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
 	$(ARCH_DIR)/cpu/cpu.asm \
 	$(ARCH_DIR)/memory/paging_cpu.asm \
 	$(ARCH_DIR)/interrupts/idt_entry.asm \
-	$(ARCH_DIR)/interrupts/pic_entry.asm
+	$(ARCH_DIR)/interrupts/irq_stubs.asm
 C_SRCS := $(KERNEL_DIR)/core/main.c \
 	$(ARCH_DIR)/memory/paging.c \
 	$(DRIVER_DIR)/video/vga.c \
@@ -46,7 +46,7 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 	$(KERNEL_DIR)/memory/pmm.c \
 	$(KERNEL_DIR)/memory/vmm.c \
 	$(KERNEL_DIR)/memory/multiboot_memory.c \
-	$(SRC_DIR)/debug/debug.c
+	$(ARCH_DIR)/interrupts/interrupt_debug.c
 
 # Object files
 OBJ_DIR := build/obj
@@ -80,8 +80,7 @@ dirs:
 		$(OBJ_DIR)/kernel/console \
 		$(OBJ_DIR)/kernel/memory \
 		$(OBJ_DIR)/drivers/video \
-		$(OBJ_DIR)/lib \
-		$(OBJ_DIR)/debug
+		$(OBJ_DIR)/lib
 
 build: dirs $(KERNEL_ELF)
 

@@ -6,7 +6,7 @@
 #include "kernel/console/printk.h"
 #include "arch/i386/cpu.h"
 
-#include "debug/debug.h"
+#include "arch/i386/interrupt_debug.h"
 
 #define PAGE_FAULT_PRESENT  (1u << 0)
 #define PAGE_FAULT_WRITE    (1u << 1)
