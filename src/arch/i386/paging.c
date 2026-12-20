@@ -8,6 +8,14 @@
 static uint32_t page_directory_phys = PMM_INVALID_FRAME;
 static uint32_t first_page_table_phys = PMM_INVALID_FRAME;
 
+static void paging_identity_map_first_4mb(page_table_t *table)
+{
+    for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; i++) {
+        uint32_t address = i * PAGING_PAGE_SIZE;
+        table->entries[i] = address | PAGING_PRESENT | PAGING_WRITABLE;
+    }
+}
+
 void paging_init(void)
 {
     printk("[PAGING] Initializing\n");
@@ -20,6 +28,10 @@ void paging_init(void)
         return;
     }
 
+    /* Flat segments and disabled paging allow direct physical access here. */
+    page_directory_t *directory = (page_directory_t *)(uintptr_t)directory_phys;
+    memset(directory, 0, sizeof(*directory));
+
     uint32_t table_phys = pmm_alloc_frame();
     if (table_phys == PMM_INVALID_FRAME ||
         table_phys % PAGING_PAGE_SIZE != 0 || table_phys == directory_phys) {
@@ -31,12 +43,10 @@ void paging_init(void)
         return;
     }
 
-    /* Flat segments and disabled paging allow direct physical access here. */
-    page_directory_t *directory = (page_directory_t *)(uintptr_t)directory_phys;
     page_table_t *table = (page_table_t *)(uintptr_t)table_phys;
-    memset(directory, 0, sizeof(*directory));
     memset(table, 0, sizeof(*table));
     directory->entries[0] = table_phys | PAGING_PRESENT | PAGING_WRITABLE;
+    paging_identity_map_first_4mb(table);
 
     page_directory_phys = directory_phys;
     first_page_table_phys = table_phys;
@@ -45,5 +55,13 @@ void paging_init(void)
     printk("[PAGING] First page table: 0x%08x\n", first_page_table_phys);
     printk("[PAGING] PDE[0]: 0x%08x\n", directory->entries[0]);
     printk("[PAGING] Structures initialized\n");
+    printk("[PAGING] Identity mapping: 0x%08x - 0x%08x\n",
+           paging_entry_address(table->entries[0]),
+           paging_entry_address(table->entries[PAGING_TABLE_ENTRIES - 1]) | PAGING_OFFSET_MASK);
+    printk("[PAGING] Mapped pages: %u\n", PAGING_TABLE_ENTRIES);
+    printk("[PAGING] PTE[0]: 0x%08x\n", table->entries[0]);
+    printk("[PAGING] PTE[184]: 0x%08x\n", table->entries[184]); /* VGA text buffer */
+    printk("[PAGING] PTE[256]: 0x%08x\n", table->entries[256]); /* 1 MiB */
+    printk("[PAGING] PTE[1023]: 0x%08x\n", table->entries[PAGING_TABLE_ENTRIES - 1]);
     printk("[PAGING] Paging remains disabled\n");
 }
