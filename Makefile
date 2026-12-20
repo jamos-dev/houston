@@ -27,16 +27,16 @@ GRUB_DIR := /usr/lib/grub/i386-pc
 
 # Source files
 ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
-	$(ARCH_DIR)/io/io.asm \
-	$(ARCH_DIR)/gdt/gdt_entry.asm \
+	$(ARCH_DIR)/cpu/io.asm \
+	$(ARCH_DIR)/cpu/gdt_load.asm \
 	$(ARCH_DIR)/cpu/cpu.asm \
-	$(ARCH_DIR)/paging_cpu.asm \
+	$(ARCH_DIR)/memory/paging_cpu.asm \
 	$(ARCH_DIR)/interrupts/idt_entry.asm \
 	$(ARCH_DIR)/interrupts/pic_entry.asm
 C_SRCS := $(KERNEL_DIR)/core/main.c \
-	$(ARCH_DIR)/paging.c \
+	$(ARCH_DIR)/memory/paging.c \
 	$(DRIVER_DIR)/video/vga.c \
-	$(ARCH_DIR)/gdt/gdt.c \
+	$(ARCH_DIR)/cpu/gdt.c \
 	$(KERNEL_DIR)/console/printk.c \
 	$(ARCH_DIR)/interrupts/idt.c \
 	$(ARCH_DIR)/interrupts/pic.c \
@@ -71,9 +71,8 @@ all: build
 dirs:
 	@mkdir -p build $(OBJ_DIR) \
 		$(OBJ_DIR)/arch/i386/boot \
-		$(OBJ_DIR)/arch/i386/io \
 		$(OBJ_DIR)/arch/i386/cpu \
-		$(OBJ_DIR)/arch/i386/gdt \
+		$(OBJ_DIR)/arch/i386/memory \
 		$(OBJ_DIR)/arch/i386/interrupts \
 		$(OBJ_DIR)/arch/i386/timer \
 		$(OBJ_DIR)/kernel/core \
