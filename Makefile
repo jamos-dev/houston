@@ -30,6 +30,7 @@ ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
 	$(ARCH_DIR)/io/io.asm \
 	$(ARCH_DIR)/gdt/gdt_entry.asm \
 	$(ARCH_DIR)/cpu/cpu.asm \
+	$(ARCH_DIR)/paging_cpu.asm \
 	$(ARCH_DIR)/interrupts/idt_entry.asm \
 	$(ARCH_DIR)/interrupts/pic_entry.asm
 C_SRCS := $(KERNEL_DIR)/core/main.c \

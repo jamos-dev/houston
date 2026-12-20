@@ -5,6 +5,8 @@
 #include "kernel/console/printk.h"
 #include "lib/string.h"
 
+extern char _boot_stack_pointer;
+
 static uint32_t page_directory_phys = PMM_INVALID_FRAME;
 static uint32_t first_page_table_phys = PMM_INVALID_FRAME;
 
@@ -28,7 +30,7 @@ void paging_init(void)
         return;
     }
 
-    /* Flat segments and disabled paging allow direct physical access here. */
+    /* Direct physical access is valid only until paging is enabled. */
     page_directory_t *directory = (page_directory_t *)(uintptr_t)directory_phys;
     memset(directory, 0, sizeof(*directory));
 
@@ -63,5 +65,24 @@ void paging_init(void)
     printk("[PAGING] PTE[184]: 0x%08x\n", table->entries[184]); /* VGA text buffer */
     printk("[PAGING] PTE[256]: 0x%08x\n", table->entries[256]); /* 1 MiB */
     printk("[PAGING] PTE[1023]: 0x%08x\n", table->entries[PAGING_TABLE_ENTRIES - 1]);
-    printk("[PAGING] Paging remains disabled\n");
+    const uint32_t limit = PAGING_TABLE_ENTRIES * PAGING_PAGE_SIZE;
+    if ((uintptr_t)&_boot_stack_pointer > limit ||
+        directory_phys >= limit || table_phys >= limit ||
+        directory->entries[0] != (table_phys | PAGING_PRESENT | PAGING_WRITABLE)) {
+        printk("FATAL: Invalid initial paging layout\n");
+        cpu_halt();
+        return;
+    }
+
+    for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; i++) {
+        if (table->entries[i] != (i * PAGING_PAGE_SIZE | PAGING_PRESENT | PAGING_WRITABLE)) {
+            printk("FATAL: Invalid identity mapping at PTE[%u]\n", i);
+            cpu_halt();
+            return;
+        }
+    }
+
+    printk("[PAGING] Enabling paging...\n");
+    paging_enable(page_directory_phys);
+    printk("[PAGING] Paging enabled successfully\n");
 }
