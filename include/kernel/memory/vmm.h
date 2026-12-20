@@ -18,4 +18,10 @@ bool vmm_translate(uint32_t virt, uint32_t *phys);
  */
 bool vmm_map_page(uint32_t virt, uint32_t phys, uint32_t flags);
 
+/* Unmap one aligned page outside identity and recursive mappings.
+ * Requires active recursive paging. Returns false if invalid or absent.
+ * The caller retains the data frame. Paging retains even empty tables.
+ */
+bool vmm_unmap_page(uint32_t virt);
+
 #endif /* HOUSTON_VMM_H */
