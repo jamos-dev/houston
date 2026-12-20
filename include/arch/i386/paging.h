@@ -3,12 +3,18 @@
 #ifndef HOUSTON_PAGING_H
 #define HOUSTON_PAGING_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "kernel/memory/pmm.h"
 
 #define PAGING_PAGE_SIZE          PMM_PAGE_SIZE
 #define PAGING_DIRECTORY_ENTRIES  1024u
 #define PAGING_TABLE_ENTRIES      1024u
+
+/* Reserve the top 4 MiB of virtual space for the active paging structures. */
+#define PAGING_RECURSIVE_INDEX       1023u
+#define PAGING_RECURSIVE_TABLES_BASE 0xFFC00000u
+#define PAGING_RECURSIVE_DIR_ADDR    0xFFFFF000u
 
 #define PAGING_DIRECTORY_SHIFT    22u
 #define PAGING_TABLE_SHIFT        12u
@@ -22,6 +28,7 @@
 #define PAGING_USER               (1u << 2)
 #define PAGING_ACCESSED           (1u << 5)
 #define PAGING_DIRTY              (1u << 6)  /* PTE only */
+#define PAGING_PDE_PS             (1u << 7)  /* Large page, PDE only */
 
 typedef uint32_t pde_t;
 typedef uint32_t pte_t;
@@ -58,6 +65,28 @@ static inline uint32_t paging_page_offset(uint32_t address)
 static inline uint32_t paging_entry_address(uint32_t entry)
 {
     return entry & PAGING_ADDRESS_MASK;
+}
+
+/* Both helpers require paging with the recursive entry installed. */
+static inline volatile page_directory_t *paging_get_directory(void)
+{
+    return (volatile page_directory_t *)(uintptr_t)PAGING_RECURSIVE_DIR_ADDR;
+}
+
+static inline volatile page_table_t *paging_get_table(uint32_t directory_index)
+{
+    if (directory_index >= PAGING_DIRECTORY_ENTRIES ||
+        directory_index == PAGING_RECURSIVE_INDEX) {
+        return NULL;
+    }
+
+    pde_t entry = paging_get_directory()->entries[directory_index];
+    if (!(entry & PAGING_PRESENT) || (entry & PAGING_PDE_PS)) {
+        return NULL;
+    }
+
+    uint32_t address = PAGING_RECURSIVE_TABLES_BASE + directory_index * PAGING_PAGE_SIZE;
+    return (volatile page_table_t *)(uintptr_t)address;
 }
 
 /* NASM, cdecl. The directory must map the running code and stack. */

@@ -18,6 +18,39 @@ static void paging_identity_map_first_4mb(page_table_t *table)
     }
 }
 
+static bool paging_verify_recursive_mapping(void)
+{
+    volatile page_directory_t *directory = paging_get_directory();
+    const uint32_t flags = PAGING_PRESENT | PAGING_WRITABLE;
+    const uint32_t mask = ~(PAGING_ACCESSED | PAGING_DIRTY);
+
+    if ((directory->entries[0] & mask) != (first_page_table_phys | flags) ||
+        (directory->entries[PAGING_RECURSIVE_INDEX] & mask) != (page_directory_phys | flags)) {
+        return false;
+    }
+
+    for (uint32_t i = 1; i < PAGING_RECURSIVE_INDEX; i++) {
+        if (directory->entries[i] & PAGING_PRESENT) {
+            return false;
+        }
+    }
+
+    volatile page_table_t *table = paging_get_table(0);
+    if (!table) {
+        return false;
+    }
+    for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; i++) {
+        if ((table->entries[i] & mask) != (i * PAGING_PAGE_SIZE | flags)) {
+            return false;
+        }
+    }
+
+    printk("[PAGING] Recursive PDE: 0x%08x\n", directory->entries[PAGING_RECURSIVE_INDEX]);
+    printk("[PAGING] Recursive directory: 0x%08x\n", (uint32_t)(uintptr_t)directory);
+    printk("[PAGING] Recursive tables:    0x%08x\n", (uint32_t)(uintptr_t)table);
+    return true;
+}
+
 void paging_init(void)
 {
     printk("[PAGING] Initializing\n");
@@ -52,6 +85,8 @@ void paging_init(void)
 
     page_directory_phys = directory_phys;
     first_page_table_phys = table_phys;
+    directory->entries[PAGING_RECURSIVE_INDEX] =
+        page_directory_phys | PAGING_PRESENT | PAGING_WRITABLE;
 
     printk("[PAGING] Page directory: 0x%08x\n", page_directory_phys);
     printk("[PAGING] First page table: 0x%08x\n", first_page_table_phys);
@@ -68,7 +103,9 @@ void paging_init(void)
     const uint32_t limit = PAGING_TABLE_ENTRIES * PAGING_PAGE_SIZE;
     if ((uintptr_t)&_boot_stack_pointer > limit ||
         directory_phys >= limit || table_phys >= limit ||
-        directory->entries[0] != (table_phys | PAGING_PRESENT | PAGING_WRITABLE)) {
+        directory->entries[0] != (table_phys | PAGING_PRESENT | PAGING_WRITABLE) ||
+        directory->entries[PAGING_RECURSIVE_INDEX] !=
+            (directory_phys | PAGING_PRESENT | PAGING_WRITABLE)) {
         printk("FATAL: Invalid initial paging layout\n");
         cpu_halt();
         return;
@@ -85,4 +122,10 @@ void paging_init(void)
     printk("[PAGING] Enabling paging...\n");
     paging_enable(page_directory_phys);
     printk("[PAGING] Paging enabled successfully\n");
+    if (!paging_verify_recursive_mapping()) {
+        printk("FATAL: Invalid recursive mapping\n");
+        cpu_halt();
+        return;
+    }
+    printk("[PAGING] Recursive mapping verified\n");
 }
