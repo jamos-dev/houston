@@ -94,6 +94,14 @@ extern void paging_enable(uint32_t directory_phys);
 
 extern uint32_t paging_read_cr2(void);
 
+/* Reload the current CR3 with paging enabled. */
+extern void paging_flush_tlb(void);
+
+/* Requires active recursive paging. Only empty slots 1..1022 are eligible.
+ * Returns the new zeroed table or NULL. Paging owns the allocated frame.
+ */
+volatile page_table_t *paging_create_table(uint32_t directory_index);
+
 /* Call once after PMM initialization to set up and enable paging. */
 void paging_init(void);
 

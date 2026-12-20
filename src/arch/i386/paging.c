@@ -10,6 +10,46 @@ extern char _boot_stack_pointer;
 static uint32_t page_directory_phys = PMM_INVALID_FRAME;
 static uint32_t first_page_table_phys = PMM_INVALID_FRAME;
 
+volatile page_table_t *paging_create_table(uint32_t directory_index)
+{
+    if (directory_index == 0 || directory_index >= PAGING_RECURSIVE_INDEX) {
+        return NULL;
+    }
+
+    volatile page_directory_t *directory = paging_get_directory();
+    if (directory->entries[directory_index] != 0) {
+        return NULL;
+    }
+
+    uint32_t phys = pmm_alloc_frame();
+    if (phys == PMM_INVALID_FRAME) {
+        return NULL;
+    }
+    if (phys % PAGING_PAGE_SIZE != 0) {
+        printk("FATAL: PMM returned unaligned frame 0x%08x\n", phys);
+        cpu_halt();
+        return NULL;
+    }
+
+    /* Keep the target range unused until the recursive alias is cleared. */
+    directory->entries[directory_index] = phys | PAGING_PRESENT | PAGING_WRITABLE;
+    paging_flush_tlb();
+
+    volatile page_table_t *table = paging_get_table(directory_index);
+    if (table == NULL) {
+        directory->entries[directory_index] = 0;
+        paging_flush_tlb();
+        pmm_free_frame(phys);
+        return NULL;
+    }
+
+    for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; ++i) {
+        table->entries[i] = 0;
+    }
+    paging_flush_tlb();
+    return table;
+}
+
 static void paging_identity_map_first_4mb(page_table_t *table)
 {
     for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; i++) {

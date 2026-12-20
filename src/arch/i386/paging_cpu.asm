@@ -3,6 +3,7 @@
 section .text
 global paging_enable
 global paging_read_cr2
+global paging_flush_tlb
 
 ; cdecl: [esp + 4] = aligned physical page directory address, no return value.
 ; Requires protected mode and identity-mapped code and stack.
@@ -19,4 +20,10 @@ paging_enable:
 ; cdecl: no arguments. EAX returns the linear address of the last page fault.
 paging_read_cr2:
     mov eax, cr2
+    ret
+
+; cdecl: no arguments or result. Reload CR3 on i386, clobbering only EAX.
+paging_flush_tlb:
+    mov eax, cr3
+    mov cr3, eax
     ret
