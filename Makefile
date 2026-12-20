@@ -50,6 +50,13 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 
 # Object files
 OBJ_DIR := build/obj
+ifeq ($(VMM_TESTS),1)
+CFLAGS += -DVMM_TESTS
+C_SRCS += $(KERNEL_DIR)/tests/vmm_test.c
+OBJ_DIR := build/vmm-tests/obj
+KERNEL_ELF := build/vmm-tests/houston.elf
+endif
+
 ASM_OBJS := $(patsubst $(ARCH_DIR)/%.asm,$(OBJ_DIR)/%.o,$(ASM_SRCS))
 C_OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(C_SRCS))
 ALL_OBJS := $(ASM_OBJS) $(C_OBJS)
@@ -90,6 +97,7 @@ $(OBJ_DIR)/%.o: $(ARCH_DIR)/%.asm
 	$(AS) $(ASFLAGS) $< -o $@
 
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
+	@mkdir -p $(@D)
 	@echo "CC $< -> $@"
 	$(CC) $(CFLAGS) -c $< -o $@
 

@@ -12,6 +12,9 @@
 #include "arch/i386/cpu.h"
 #include "kernel/memory/pmm.h"
 #include "arch/i386/paging.h"
+#ifdef VMM_TESTS
+#include "kernel/tests/vmm_test.h"
+#endif
 
 void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     /* Clear screen and print welcome message */
@@ -50,6 +53,10 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     }
 
     paging_init();
+
+#ifdef VMM_TESTS
+    vmm_run_tests();
+#endif
 
     /* Halt loop */
     cpu_halt();
