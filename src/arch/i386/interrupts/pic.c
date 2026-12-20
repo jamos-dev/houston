@@ -1,5 +1,6 @@
 /* Houston - PIC (8259A) initialization and management */
 
+#include <stdbool.h>
 #include "arch/i386/pic.h"
 #include "arch/i386/pit.h"
 #include "arch/i386/idt.h"
@@ -7,7 +8,31 @@
 #include "kernel/console/printk.h"
 #include "arch/i386/cpu.h"
 
+#define PIC_READ_ISR  0x0Bu
+#define PIC_ISR_BIT7  0x80u
+
 static irq_handler_t irq_handlers[PIC_MAX_IRQ + 1];
+
+static uint8_t pic_read_isr(uint16_t port) {
+    outb(port, PIC_READ_ISR);
+    return inb(port);
+}
+
+static bool pic_handle_spurious_irq(uint32_t irq) {
+    if (irq == 7u) {
+        return (pic_read_isr(PIC1_PORT) & PIC_ISR_BIT7) == 0;
+    }
+
+    if (irq == 15u) {
+        if ((pic_read_isr(PIC2_PORT) & PIC_ISR_BIT7) == 0) {
+            /* Only the master's cascade IRQ2 needs EOI. */
+            outb(PIC1_PORT, PIC_EOI);
+            return true;
+        }
+    }
+
+    return false;
+}
 
 void pic_register_handler(uint32_t irq, irq_handler_t handler) {
     if (irq > PIC_MAX_IRQ) {
@@ -26,6 +51,10 @@ void pic_handler(struct interrupt_frame *frame) {
     }
 
     uint32_t irq = vector - PIC_VECTOR_SHIFT;
+
+    if (pic_handle_spurious_irq(irq)) {
+        return;
+    }
 
     if (irq_handlers[irq]) {
         irq_handlers[irq]();
