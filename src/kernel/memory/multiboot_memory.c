@@ -10,66 +10,51 @@ int pmm_mmap_parse(uint32_t mmap_addr, uint32_t mmap_length,
                    struct pmm_range *available, uint32_t *avail_count,
                    struct pmm_range *reserved, uint32_t *reserved_count)
 {
-    const struct multiboot_mmap_entry *entry;
-    const uint8_t *mmap_start;
-    const uint8_t *mmap_end;
-    uint64_t base;
-    uint64_t end;
+    uint64_t cursor = mmap_addr;
+    uint64_t limit = cursor + mmap_length;
 
-    if (mmap_addr == 0 || mmap_length == 0) {
+    if (!mmap_addr || !mmap_length || limit > PMM_MAX_PHYS_ADDR) {
         return -1;
     }
-
-    mmap_start = (const uint8_t *)(uintptr_t)mmap_addr;
-    mmap_end = mmap_start + mmap_length;
 
     *avail_count = 0;
     *reserved_count = 0;
 
-    entry = (const struct multiboot_mmap_entry *)mmap_start;
+    while (cursor < limit) {
+        const struct multiboot_mmap_entry *entry =
+            (const struct multiboot_mmap_entry *)(uintptr_t)cursor;
+        struct pmm_range *range;
 
-    while ((const uint8_t *)entry + sizeof(uint32_t) < mmap_end) {
-        uint32_t entry_size = entry->size;
-
-        if (entry_size == 0 || entry_size < 20) {
-            break;
+        /* The size field excludes itself. Reject incomplete maps. */
+        if (limit - cursor < sizeof(*entry) ||
+            entry->size < sizeof(*entry) - sizeof(entry->size) ||
+            entry->size > limit - cursor - sizeof(entry->size)) {
+            return -1;
         }
+        cursor += sizeof(entry->size) + entry->size;
 
-        if ((const uint8_t *)entry + sizeof(uint32_t) + entry_size > mmap_end) {
-            break;
-        }
-
-        base = entry->addr;
-        end = base + entry->len;
-
-        if (base >= PMM_MAX_PHYS_ADDR) {
-            entry = (const struct multiboot_mmap_entry *)
-                ((const uint8_t *)entry + sizeof(uint32_t) + entry_size);
+        uint64_t base = entry->addr;
+        uint64_t length = entry->len;
+        if (!length || base >= PMM_MAX_PHYS_ADDR) {
             continue;
         }
-
-        if (end > PMM_MAX_PHYS_ADDR) {
-            end = PMM_MAX_PHYS_ADDR;
+        if (length > PMM_MAX_PHYS_ADDR - base) {
+            length = PMM_MAX_PHYS_ADDR - base;
         }
 
-        if (base < end) {
-            if (entry->type == MULTIBOOT_MEMORY_AVAILABLE) {
-                if (*avail_count < PMM_MAX_RANGES) {
-                    available[*avail_count].base = base;
-                    available[*avail_count].end = end;
-                    (*avail_count)++;
-                }
-            } else {
-                if (*reserved_count < PMM_MAX_RANGES) {
-                    reserved[*reserved_count].base = base;
-                    reserved[*reserved_count].end = end;
-                    (*reserved_count)++;
-                }
+        if (entry->type == MULTIBOOT_MEMORY_AVAILABLE) {
+            if (*avail_count >= PMM_MAX_RANGES) {
+                return -1;
             }
+            range = &available[(*avail_count)++];
+        } else {
+            if (*reserved_count >= PMM_MAX_RANGES) {
+                return -1;
+            }
+            range = &reserved[(*reserved_count)++];
         }
-
-        entry = (const struct multiboot_mmap_entry *)
-            ((const uint8_t *)entry + sizeof(uint32_t) + entry_size);
+        range->base = base;
+        range->end = base + length;
     }
 
     return 0;
