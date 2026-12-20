@@ -44,6 +44,7 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 	$(KERNEL_DIR)/boot/multiboot.c \
 	$(SRC_DIR)/lib/string.c \
 	$(KERNEL_DIR)/memory/pmm.c \
+	$(KERNEL_DIR)/memory/vmm.c \
 	$(KERNEL_DIR)/memory/multiboot_memory.c \
 	$(SRC_DIR)/debug/debug.c
 
