@@ -4,7 +4,7 @@
 #define PIC_H
 
 #include <stdint.h>
-#include "idt.h"
+#include "arch/i386/idt.h"
 
 /* Master PIC (IRQ0-7) */
 #define PIC1_PORT         0x20

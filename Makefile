@@ -8,7 +8,7 @@ LD := $(CROSS_TOOLCHAIN)/bin/i686-elf-ld
 
 # Compiler flags
 CFLAGS := -m32 -ffreestanding -Wall -Wextra -fno-stack-protector -nostdlib \
-	-Iinclude -Iinclude/arch/i386 -Iinclude/kernel -Iinclude/drivers -Iinclude/lib
+	-Iinclude
 ASFLAGS := -f elf32
 
 # Directories
@@ -57,7 +57,7 @@ OBJ_DIR := build/vmm-tests/obj
 KERNEL_ELF := build/vmm-tests/houston.elf
 endif
 
-ASM_OBJS := $(patsubst $(ARCH_DIR)/%.asm,$(OBJ_DIR)/%.o,$(ASM_SRCS))
+ASM_OBJS := $(patsubst $(SRC_DIR)/%.asm,$(OBJ_DIR)/%.o,$(ASM_SRCS))
 C_OBJS := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(C_SRCS))
 ALL_OBJS := $(ASM_OBJS) $(C_OBJS)
 
@@ -69,18 +69,7 @@ LINKER_SCRIPT := linker/i386.ld
 all: build
 
 dirs:
-	@mkdir -p build $(OBJ_DIR) \
-		$(OBJ_DIR)/arch/i386/boot \
-		$(OBJ_DIR)/arch/i386/cpu \
-		$(OBJ_DIR)/arch/i386/memory \
-		$(OBJ_DIR)/arch/i386/interrupts \
-		$(OBJ_DIR)/arch/i386/timer \
-		$(OBJ_DIR)/kernel/core \
-		$(OBJ_DIR)/kernel/boot \
-		$(OBJ_DIR)/kernel/console \
-		$(OBJ_DIR)/kernel/memory \
-		$(OBJ_DIR)/drivers/video \
-		$(OBJ_DIR)/lib
+	@mkdir -p build $(OBJ_DIR)
 
 build: dirs $(KERNEL_ELF)
 
@@ -89,7 +78,7 @@ $(KERNEL_ELF): $(ALL_OBJS) $(LINKER_SCRIPT)
 	$(LD) -m elf_i386 -T $(LINKER_SCRIPT) -o $@ $(ALL_OBJS)
 	@echo "Build complete: $@"
 
-$(OBJ_DIR)/%.o: $(ARCH_DIR)/%.asm
+$(OBJ_DIR)/%.o: $(SRC_DIR)/%.asm
 	@mkdir -p $(@D)
 	@echo "ASM $< -> $@"
 	$(AS) $(ASFLAGS) $< -o $@
