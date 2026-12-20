@@ -12,4 +12,10 @@
  */
 bool vmm_translate(uint32_t virt, uint32_t *phys);
 
+/* Map one aligned supervisor page after recursive paging is active.
+ * Flags must be 0 or PAGING_WRITABLE. Existing mappings are never replaced.
+ * The caller retains ownership of the data frame. Paging may allocate a table.
+ */
+bool vmm_map_page(uint32_t virt, uint32_t phys, uint32_t flags);
+
 #endif /* HOUSTON_VMM_H */
