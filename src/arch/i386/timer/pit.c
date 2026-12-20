@@ -1,7 +1,6 @@
 /* Houston - PIT (Programmable Interval Timer) implementation */
 
 #include "arch/i386/pit.h"
-#include "arch/i386/pic.h"
 #include "arch/i386/io.h"
 #include "arch/i386/cpu.h"
 #include "kernel/console/printk.h"
@@ -10,10 +9,9 @@
 /* Global tick counter, incremented on each IRQ0. */
 static volatile uint32_t tick_count = 0;
 
-/* Timer IRQ0 handler — increments tick counter and sends EOI. */
+/* Timer IRQ0 handler — increments tick counter. */
 void timer_handler(void) {
     tick_count++;
-    pic_send_eoi(0);
 }
 
 /* Initialize PIT channel 0 for 100 Hz square wave.

@@ -16,22 +16,24 @@ void pic_register_handler(uint32_t irq, irq_handler_t handler) {
     irq_handlers[irq] = handler;
 }
 
-void pic_handler(struct interrupt_frame *frame, uint32_t vector) {
-    (void)frame;
+void pic_handler(struct interrupt_frame *frame) {
+    uint32_t vector = frame->vector;
 
-    uint32_t irq = vector - PIC_VECTOR_SHIFT;
-
-    if (irq > PIC_MAX_IRQ) {
+    if (vector < PIC_VECTOR_SHIFT || vector > PIC_VECTOR_SHIFT + PIC_MAX_IRQ) {
         printk("Invalid IRQ vector %d\n", vector);
         cpu_halt();
         return;
     }
+
+    uint32_t irq = vector - PIC_VECTOR_SHIFT;
 
     if (irq_handlers[irq]) {
         irq_handlers[irq]();
     } else {
         printk("Unhandled IRQ %d (vector %d)\n", irq, vector);
     }
+
+    pic_send_eoi(irq);
 }
 
 void pic_init(void) {

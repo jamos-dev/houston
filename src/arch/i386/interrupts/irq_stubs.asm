@@ -24,21 +24,11 @@ global pic_stub_13
 global pic_stub_14
 global pic_stub_15
 global pic_stub_common
-global pic_send_eoi
 
 extern pic_handler
 
 ; Vector base (after remap)
 PIC_VECTOR_SHIFT equ 32
-
-; PIC I/O ports
-PIC1_PORT    equ 0x20
-PIC1_DATA    equ 0x21
-PIC2_PORT    equ 0xA0
-PIC2_DATA    equ 0xA1
-
-; EOI command
-PIC_EOI      equ 0x20
 
 ; ---- Individual IRQ stubs ----
 
@@ -123,85 +113,23 @@ pic_stub_15:
     jmp pic_stub_common
 
 ; ---- Common stub ----
-; Saves registers, calls C handler, restores, sends EOI, iret.
-;
-; Stack at entry (from stub):
-;   [ESP]    = vector number (32-47)
-;   [ESP+4]  = error code placeholder (0)
-;   [ESP+8]  = EIP (pushed by CPU)
-;   [ESP+12] = CS (pushed by CPU)
-;   [ESP+16] = EFLAGS (pushed by CPU)
-
 pic_stub_common:
-    ; Get return address for offset calculation
-    call get_eip
-get_eip:
-    pop eax
-    push eax
+    pushad
+    cld
 
-    ; Save all general-purpose registers
-    push edi
-    push esi
-    push ebp
+    ; Preserve the frame address across the C call.
+    mov ebx, esp
+
+    ; Align ESP to 16 bytes before CALL.
+    and esp, -16
+    sub esp, 12
     push ebx
-    push edx
-    push ecx
-    push eax            ; EIP (saved from get_eip trick)
-
-    ; Save SS and EFLAGS
-    push ss
-    pushfd
-
-    ; Stack layout at this point:
-    ;   [ESP]    = EFLAGS (from pushfd)
-    ;   [ESP+4]  = SS
-    ;   [ESP+8]  = EIP (from get_eip trick)
-    ;   [ESP+12] = EAX
-    ;   [ESP+16] = ECX
-    ;   [ESP+20] = EDX
-    ;   [ESP+24] = EBX
-    ;   [ESP+28] = EBP
-    ;   [ESP+32] = ESI
-    ;   [ESP+36] = EDI
-    ;   [ESP+40] = vector number
-    ;   [ESP+44] = error code placeholder
-
-    ; Prepare arguments for pic_handler(frame, vector)
-    mov eax, [esp+40]   ; vector
-    mov edx, esp        ; interrupt_frame points to EFLAGS
-    push eax            ; vector argument
-    push edx            ; frame argument
 
     call pic_handler
-    add esp, 8          ; clean up arguments
 
-    ; Restore registers
-    popfd
-    pop ss
-    pop eax
-    pop ecx
-    pop edx
-    pop ebx
-    pop ebp
-    pop esi
-    pop edi
+    ; Discard the argument and alignment padding.
+    mov esp, ebx
 
-    ; Skip vector number + error code placeholder
+    popad
     add esp, 8
-
-    ; Send EOI to PIC (must be done before iret)
-    ; Determine if this is a slave IRQ (vector >= 40)
-    cmp eax, PIC_VECTOR_SHIFT + 8
-    jb .master_irq
-    ; Slave IRQ: send EOI to slave first
-    mov dx, PIC2_PORT
-    mov al, PIC_EOI
-    out dx, al
-.master_irq:
-    ; Master IRQ (or slave, already sent slave EOI)
-    mov dx, PIC1_PORT
-    mov al, PIC_EOI
-    out dx, al
-
-    ; Return from interrupt
     iret

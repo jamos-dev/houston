@@ -37,8 +37,6 @@ extern void pic_stub_13(void);
 extern void pic_stub_14(void);
 extern void pic_stub_15(void);
 
-extern void pic_handler(struct interrupt_frame *frame, uint32_t vector);
-
 static void idt_set_gate(uint8_t vector, uint32_t base, uint16_t selector, uint8_t attr) {
     idt[vector].base_low    = base & LOW16_MASK;
     idt[vector].base_high   = (base >> 16) & LOW16_MASK;
@@ -99,7 +97,7 @@ void idt_handler(struct interrupt_frame *frame) {
         case IDT_VECTOR_PAGE_FAULT:        page_fault_handler(frame); break;
         default:
             if (vector >= PIC_VECTOR_SHIFT && vector < PIC_VECTOR_SHIFT + 16) {
-                pic_handler(frame, vector);
+                pic_handler(frame);
             } else {
                 printk("Unhandled interrupt %d\n", vector);
                 cpu_halt();
