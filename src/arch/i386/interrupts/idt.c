@@ -32,7 +32,6 @@ extern void pic_stub_13(void);
 extern void pic_stub_14(void);
 extern void pic_stub_15(void);
 
-extern void idt_handler(struct interrupt_frame *frame, uint32_t vector);
 extern void pic_handler(struct interrupt_frame *frame, uint32_t vector);
 
 static void idt_set_gate(uint8_t vector, uint32_t base, uint16_t selector, uint8_t attr) {
@@ -75,7 +74,9 @@ static void page_fault_handler(struct interrupt_frame *frame) {
     cpu_halt();
 }
 
-void idt_handler(struct interrupt_frame *frame, uint32_t vector) {
+void idt_handler(struct interrupt_frame *frame) {
+    uint32_t vector = frame->vector;
+
     switch (vector) {
         case IDT_VECTOR_DIVIDE_ERROR:      divide_error_handler(frame); break;
         case IDT_VECTOR_INVALID_OPCODE:    invalid_opcode_handler(frame); break;

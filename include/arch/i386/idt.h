@@ -3,6 +3,7 @@
 #ifndef IDT_H
 #define IDT_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* IDT entry — 8 bytes */
@@ -21,12 +22,12 @@ struct idt_ptr {
     uint32_t reserved;    /* Reserved, must be 0 */
 } __attribute__((packed));
 
-/* Interrupt frame */
+/* Ring 0 exception frame without a privilege change. */
 struct interrupt_frame {
     uint32_t edi;
     uint32_t esi;
     uint32_t ebp;
-    uint32_t esp_orig;
+    uint32_t esp_orig; /* ESP before PUSHAD, pointing at vector */
     uint32_t ebx;
     uint32_t edx;
     uint32_t ecx;
@@ -36,8 +37,13 @@ struct interrupt_frame {
     uint32_t eip;
     uint32_t cs;
     uint32_t eflags;
-    uint32_t esp;
 };
+
+_Static_assert(sizeof(struct interrupt_frame) == 52, "Invalid exception frame size");
+_Static_assert(offsetof(struct interrupt_frame, vector) == 32, "Invalid vector offset");
+_Static_assert(offsetof(struct interrupt_frame, err) == 36, "Invalid error code offset");
+_Static_assert(offsetof(struct interrupt_frame, eip) == 40, "Invalid EIP offset");
+_Static_assert(offsetof(struct interrupt_frame, eflags) == 48, "Invalid EFLAGS offset");
 
 #define IDT_INT_GATE_RING0    0x8E  /* Interrupt gate, Ring 0 */
 #define IDT_TRAP_GATE_RING0   0x8F  /* Trap gate, Ring 0 */

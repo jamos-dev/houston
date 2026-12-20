@@ -42,11 +42,18 @@ idt_stub_pf:
 
 idt_stub_common:
     pushad
-    mov eax, esp
-    push eax
+    cld                     ; C requires DF clear. IRET restores EFLAGS.
+
+    ; cdecl: EBX preserves the frame address across the C call.
+    mov ebx, esp
+    and esp, -16
+    sub esp, 12             ; Align ESP to 16 bytes after pushing the argument.
+    push ebx
     call idt_handler
-    add esp, 8
+
+    mov esp, ebx            ; Discard the argument and alignment padding.
     popad
+    add esp, 8              ; Skip vector and error code.
     iret
 
 ; void idt_load(struct idt_ptr *ptr)
