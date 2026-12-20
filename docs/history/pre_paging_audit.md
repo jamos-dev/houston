@@ -1,3 +1,5 @@
+> **Исторический отчёт.** Ниже сохранён исходный документ своего этапа. Текущее состояние ядра описано в [архитектуре Houston](../architecture.md).
+
 # Houston — Pre-Paging Technical Audit (Final)
 
 ## 1. Kernel and Stack Ranges — VERIFIED

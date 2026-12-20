@@ -1,3 +1,5 @@
+> **Задание завершённого этапа разработки.** Ниже сохранён исходный документ своего этапа. Текущее состояние ядра описано в [архитектуре Houston](../architecture.md).
+
 # Task: Houston Source Code Reorganization
 
 ## Objective

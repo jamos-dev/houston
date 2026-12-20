@@ -1,3 +1,5 @@
+> **Историческая техническая спецификация.** Ниже сохранён исходный документ своего этапа. Текущее состояние ядра описано в [архитектуре Houston](../architecture.md).
+
 /* Houston — Paging Specification (Stage 10)
 
 This document specifies the paging implementation for Stage 10.
