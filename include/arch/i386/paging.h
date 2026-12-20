@@ -60,4 +60,7 @@ static inline uint32_t paging_entry_address(uint32_t entry)
     return entry & PAGING_ADDRESS_MASK;
 }
 
+/* Call once after PMM initialization, with paging disabled. */
+void paging_init(void);
+
 #endif /* HOUSTON_PAGING_H */

@@ -33,6 +33,7 @@ ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
 	$(ARCH_DIR)/interrupts/idt_entry.asm \
 	$(ARCH_DIR)/interrupts/pic_entry.asm
 C_SRCS := $(KERNEL_DIR)/core/main.c \
+	$(ARCH_DIR)/paging.c \
 	$(DRIVER_DIR)/video/vga.c \
 	$(ARCH_DIR)/gdt/gdt.c \
 	$(KERNEL_DIR)/console/printk.c \

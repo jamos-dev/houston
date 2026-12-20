@@ -11,6 +11,7 @@
 #include "arch/i386/pic.h"
 #include "arch/i386/cpu.h"
 #include "kernel/memory/pmm.h"
+#include "arch/i386/paging.h"
 
 void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     /* Clear screen and print welcome message */
@@ -47,6 +48,8 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
         printk("FATAL: PMM initialization failed\n");
         cpu_halt();
     }
+
+    paging_init();
 
     /* Halt loop */
     cpu_halt();
