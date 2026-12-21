@@ -23,6 +23,18 @@ bin/
 # AI tools
 .gigacode/
 .gigaide/
+/.codex/
+/.agents/
+
+# Local configuration and credentials
+/.aws/
+.env
+.env.*
+!.env.example
+
+# Python helper scripts
+__pycache__/
+*.pyc
 
 # OS
 .DS_Store
@@ -31,3 +43,5 @@ Thumbs.db
 # Temporary
 *.tmp
 /tmp/
+/dir.txt
+/qemu-screenshot.bmp

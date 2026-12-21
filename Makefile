@@ -1,10 +1,10 @@
 # Houston - Makefile for i386 kernel
 
-# Cross-toolchain path
-CROSS_TOOLCHAIN := /home/jamos/dev/oses/leda/tools
-CC := $(CROSS_TOOLCHAIN)/bin/i686-elf-gcc
+# Use PATH unless a cross-toolchain root is specified.
+CROSS_PREFIX := $(if $(CROSS_TOOLCHAIN),$(CROSS_TOOLCHAIN)/bin/)i686-elf-
+CC := $(CROSS_PREFIX)gcc
 AS := nasm
-LD := $(CROSS_TOOLCHAIN)/bin/i686-elf-ld
+LD := $(CROSS_PREFIX)ld
 
 # Compiler flags
 CFLAGS := -m32 -ffreestanding -Wall -Wextra -fno-stack-protector -nostdlib \
