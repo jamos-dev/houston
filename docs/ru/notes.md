@@ -10,8 +10,15 @@
 |---|---|---|
 | `make iso` | `build/houston.elf` | `build/obj/arch/i386/interrupts/idt.o` |
 | `make iso VMM_TESTS=1` | `build/vmm-tests/houston.elf` | `build/vmm-tests/obj/kernel/tests/vmm_test.o` |
+| `make iso HEAP_TESTS=1` | `build/heap-tests/houston.elf` | `build/heap-tests/obj/kernel/tests/heap_test.o` |
 
-Обе команды заново формируют `build/houston.iso`. Загружай в GDB символы именно того ELF, который вошёл в образ. Для проверки после изменения заголовков или флагов используй `make -B iso` с нужным значением `VMM_TESTS`. Makefile не отслеживает зависимости от заголовков автоматически.
+Все три команды заново формируют `build/houston.iso`. Загружай в GDB символы именно того ELF, который вошёл в образ. Для проверки после изменения заголовков или флагов используй `make -B iso` с нужным флагом тестов. Makefile не отслеживает зависимости от заголовков автоматически.
+
+## Диагностика тестов кучи
+
+Запусти `make debug HEAP_TESTS=1` и открой `gdb build/heap-tests/houston.elf`. После `target remote :1234` выполни `break heap_run_tests`, `continue` и `x/2uw 0xc0000000`. Перед первым тестом ожидаются 65536 и 1. Продолжи выполнение до сводки. Стресс-тест занимает больше времени, чем остальные проверки.
+
+При `[HEAP TEST] FAIL` используй имя теста, номер строки в `src/kernel/tests/heap_test.c` и выражение, которое не прошло проверку. Ядро останавливается при первой ошибке. Счётчики PMM сравниваются после инициализации кучи и после тестов. Исходное состояние уже учитывает 17 кадров кучи и её таблицы.
 
 ## GDB
 

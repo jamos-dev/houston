@@ -44,10 +44,11 @@ This builds `build/houston.elf` and packages it in `build/houston.iso`. Use `mak
 qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 ```
 
-Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. After a successful boot the VGA display shows the line below. The CPU then enters a `HLT` loop, so the screen stays still.
+Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. After a successful boot the VGA display shows the lines below. The CPU then enters a `HLT` loop, so the screen stays still.
 
 ```text
 [PAGING] Recursive mapping verified
+[HEAP] Mapped 16 pages
 ```
 
 ## Testing
@@ -65,9 +66,25 @@ A successful run ends with these lines. On the first failure the suite reports `
 [VMM TEST] Passed: 8/8
 [VMM TEST] Frame leak: 0
 [VMM TEST] SUCCESS
+[HEAP] Mapped 16 pages
 ```
 
-The test ELF lives in `build/vmm-tests/houston.elf`. Both builds write the same ISO. Run `make iso` to restore the standard image. Switching builds requires no cleanup. `make clean` removes the entire `build/` directory.
+The test ELF lives in `build/vmm-tests/houston.elf`. All three builds write the same ISO. Run `make iso` to restore the standard image. Switching builds requires no cleanup. `make clean` removes the entire `build/` directory.
+
+Run the 12 heap tests separately. Make rejects combining `HEAP_TESTS=1` and `VMM_TESTS=1`.
+
+```bash
+make iso HEAP_TESTS=1
+qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
+```
+
+Tests 1 and 9 deliberately trigger diagnostics for repeated initialization and invalid frees. Check the final VGA lines.
+
+```text
+[HEAP TEST] Passed: 12/12
+[HEAP TEST] Frame leak: 0
+[HEAP TEST] SUCCESS
+```
 
 ## Debugging
 
@@ -84,7 +101,8 @@ continue
 info registers
 ```
 
-For the test build, use `make debug VMM_TESTS=1` and `gdb build/vmm-tests/houston.elf`.
+For VMM tests, use `make debug VMM_TESTS=1` and `gdb build/vmm-tests/houston.elf`.
+For heap tests, use `make debug HEAP_TESTS=1` and `gdb build/heap-tests/houston.elf`.
 
 ## Project structure
 
@@ -107,7 +125,7 @@ For the test build, use `make debug VMM_TESTS=1` and `gdb build/vmm-tests/housto
 
 ## Roadmap
 
-The next milestone is a kernel heap. Keyboard input, a shell and multitasking are planned for later stages. See the [development roadmap](docs/roadmap.md).
+The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. Keyboard input, a shell and multitasking are planned for later stages. See the [development roadmap](docs/roadmap.md).
 
 ## License
 

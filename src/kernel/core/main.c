@@ -11,9 +11,12 @@
 #include "arch/i386/pic.h"
 #include "arch/i386/cpu.h"
 #include "kernel/memory/pmm.h"
+#include "kernel/memory/heap.h"
 #include "arch/i386/paging.h"
 #ifdef VMM_TESTS
 #include "kernel/tests/vmm_test.h"
+#elif defined(HEAP_TESTS)
+#include "kernel/tests/heap_test.h"
 #endif
 
 void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
@@ -55,7 +58,20 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     paging_init();
 
 #ifdef VMM_TESTS
-    vmm_run_tests();
+    if (!vmm_run_tests()) {
+        cpu_halt();
+    }
+#endif
+
+    if (!heap_init()) {
+        printk("FATAL: Heap initialization failed\n");
+        cpu_halt();
+    }
+
+#ifdef HEAP_TESTS
+    if (!heap_run_tests()) {
+        cpu_halt();
+    }
 #endif
 
     /* Halt loop */

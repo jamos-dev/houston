@@ -10,8 +10,15 @@ Run all commands from the Houston repository root. See the [architecture](archit
 |---|---|---|
 | `make iso` | `build/houston.elf` | `build/obj/arch/i386/interrupts/idt.o` |
 | `make iso VMM_TESTS=1` | `build/vmm-tests/houston.elf` | `build/vmm-tests/obj/kernel/tests/vmm_test.o` |
+| `make iso HEAP_TESTS=1` | `build/heap-tests/houston.elf` | `build/heap-tests/obj/kernel/tests/heap_test.o` |
 
-Both commands recreate `build/houston.iso`. Load symbols in GDB from the exact ELF used to build the image. After changing headers or build flags, force a rebuild with `make -B iso` and the appropriate `VMM_TESTS` setting. The Makefile does not track header dependencies automatically.
+All three commands recreate `build/houston.iso`. Load symbols in GDB from the exact ELF used to build the image. After changing headers or build flags, force a rebuild with `make -B iso` and the appropriate test flag. The Makefile does not track header dependencies automatically.
+
+## Heap test diagnostics
+
+Run `make debug HEAP_TESTS=1` and open `gdb build/heap-tests/houston.elf`. After `target remote :1234`, use `break heap_run_tests`, `continue` and `x/2uw 0xc0000000`. Expect 65536 and 1 before the first test. Continue to the summary. The stress test takes longer than the other cases.
+
+On `[HEAP TEST] FAIL`, use the printed test name, line in `src/kernel/tests/heap_test.c` and failed expression. The kernel halts at the first failure. The frame count compares PMM state after heap setup with the state after tests. The 17 frames owned by the heap and its table are already in the baseline.
 
 ## GDB
 

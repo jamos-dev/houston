@@ -45,12 +45,21 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 	$(SRC_DIR)/lib/string.c \
 	$(KERNEL_DIR)/memory/pmm.c \
 	$(KERNEL_DIR)/memory/vmm.c \
+	$(KERNEL_DIR)/memory/heap.c \
 	$(KERNEL_DIR)/memory/multiboot_memory.c \
 	$(ARCH_DIR)/interrupts/interrupt_debug.c
 
 # Object files
 OBJ_DIR := build/obj
+ifeq ($(HEAP_TESTS),1)
 ifeq ($(VMM_TESTS),1)
+$(error HEAP_TESTS=1 and VMM_TESTS=1 are mutually exclusive)
+endif
+CFLAGS += -DHEAP_TESTS
+C_SRCS += $(KERNEL_DIR)/tests/heap_test.c
+OBJ_DIR := build/heap-tests/obj
+KERNEL_ELF := build/heap-tests/houston.elf
+else ifeq ($(VMM_TESTS),1)
 CFLAGS += -DVMM_TESTS
 C_SRCS += $(KERNEL_DIR)/tests/vmm_test.c
 OBJ_DIR := build/vmm-tests/obj

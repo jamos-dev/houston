@@ -4,7 +4,7 @@
 
 > **Goal** — Build a small, readable kernel in stages while studying x86 architecture, booting, memory, interrupts, drivers and core OS mechanisms.
 >
-> **Current status.** The basic VMM and its integration tests have been accepted. Structural refactoring R1–R6 is complete. Interrupt testing covers the current project requirements. The kernel heap comes next. Each new task or subtask requires explicit user approval.
+> **Current status.** The basic VMM and its integration tests have been accepted. Structural refactoring R1–R6 is complete. Interrupt testing covers the current project requirements. The heap starts with one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. Each new task or subtask requires explicit user approval.
 
 ## Accepted results and current sequence
 
@@ -487,30 +487,32 @@ A task is complete only when all of the following hold.
 
 ### 11.1. Basic implementation
 
-- [ ] Define the heap region.
-- [ ] Use the PMM for backing memory.
-- [ ] Start with a simple allocator.
-- [ ] Define the block header and alignment.
-- [ ] Implement allocation.
-- [ ] Implement deallocation.
-- [ ] Split blocks as needed.
-- [ ] Coalesce adjacent free blocks.
-- [ ] Implement `kmalloc`.
-- [ ] Implement `kfree`.
+- [x] 11.1.1. [Define the heap region](decisions/heap.md).
+- [x] 11.1.2. Allocate frames through the PMM and map them through the VMM.
+- [x] Start with a simple allocator.
+- [x] 11.1.3. Define the block header and alignment.
+- [x] Allocate whole blocks.
+- [x] Implement deallocation.
+- [x] 11.1.5. Split blocks as needed.
+- [x] 11.1.7. Coalesce adjacent free blocks.
+- [x] 11.1.4. Implement `kmalloc` (first fit).
+- [x] 11.1.6. Implement `kfree`.
 - [ ] Add `krealloc`/`kcalloc` later if needed.
-- [ ] Check for size overflow.
-- [ ] Detect invalid pointers as far as the design allows.
+- [x] 11.1.8. Check for size overflow and validate the heap layout.
+- [x] Detect invalid pointers as far as the design allows.
 - [ ] Keep a full libc malloc implementation out of scope.
 
 ### 11.2. Verification
 
-- [ ] Allocate blocks of various sizes.
-- [ ] Check alignment.
-- [ ] Free blocks in different orders.
-- [ ] Test splitting and coalescing.
-- [ ] Test exhaustion.
-- [ ] Run simple stress tests.
-- [ ] Verify heap integrity.
+QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milestone M11 have been accepted.
+
+- [x] Allocate blocks of various sizes.
+- [x] Check alignment.
+- [x] Free blocks in different orders.
+- [x] Test splitting and coalescing.
+- [x] Test exhaustion.
+- [x] Run simple stress tests.
+- [x] Verify heap integrity.
 
 **Acceptance criterion.** The kernel heap supports variable allocation sizes and includes tests and diagnostic checks.
 
@@ -779,7 +781,7 @@ Defer SMP, USB, a network stack and a GUI until each becomes a deliberate learni
 | M8 | Memory map obtained and parsed |
 | M9 | PMM allocates physical pages |
 | M10 | Paging enabled and managed |
-| M11 | Heap works |
+| M11 | Heap works (accepted) |
 | M12 | Keyboard input |
 | M13 | Kernel shell |
 | M14 | Kernel threads and scheduler |

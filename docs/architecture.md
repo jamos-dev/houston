@@ -65,10 +65,12 @@ houston/
 │   │   ├── console/
 │   │   │   └── printk.h
 │   │   ├── memory/
+│   │   │   ├── heap.h
 │   │   │   ├── multiboot_memory.h
 │   │   │   ├── pmm.h
 │   │   │   └── vmm.h
 │   │   └── tests/
+│   │       ├── heap_test.h
 │   │       └── vmm_test.h
 │   └── lib/
 │       └── string.h
@@ -108,10 +110,12 @@ houston/
     │   ├── core/
     │   │   └── main.c
     │   ├── memory/
+    │   │   ├── heap.c
     │   │   ├── multiboot_memory.c
     │   │   ├── pmm.c
     │   │   └── vmm.c
     │   └── tests/
+    │       ├── heap_test.c
     │       └── vmm_test.c
     └── lib/
         └── string.c
@@ -129,7 +133,7 @@ houston/
 
 Within `src/arch/i386/`, `boot/` contains startup code, `cpu/` handles the GDT, CPU halt and port I/O, and `interrupts/` covers the IDT, exceptions, diagnostics and PIC. The `memory/` directory implements hardware paging and `timer/` contains the PIT driver.
 
-The `src/kernel/` directory contains the startup sequence (`core/`), Multiboot data handling (`boot/`), `printk()` message formatting (`console/`), PMM and VMM (`memory/`) and integration tests (`tests/`). Text output uses the VGA driver in `src/drivers/video/`. The kernel implements its own string and memory operations in `src/lib/`.
+The `src/kernel/` directory contains the startup sequence (`core/`), Multiboot data handling (`boot/`), `printk()` message formatting (`console/`), PMM, VMM and the heap (`memory/`) and integration tests (`tests/`). Text output uses the VGA driver in `src/drivers/video/`. The kernel implements its own string and memory operations in `src/lib/`.
 
 All project headers share one search root, `-Iinclude`. For example, `src/arch/i386/memory/paging.c` includes `"arch/i386/paging.h"`. Architecture interfaces share the flat `include/arch/i386/` directory. Kernel and driver headers are grouped by subsystem. Compiler headers such as `<stdint.h>` are included separately.
 
@@ -141,7 +145,8 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 4. The kernel calls `pic_init()`, `idt_register_pic()` and `pit_init()` in that order. Maskable hardware interrupts remain disabled.
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
-7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. In both builds, `cpu_halt()` puts the CPU in a HLT loop. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
+8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Then `cpu_halt()` puts the CPU in a HLT loop. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
 ## 5. Physical memory and the PMM
 
@@ -239,6 +244,54 @@ Mapping and unmapping require page-aligned addresses in the dynamic region. `vmm
 
 For example, allocating data for a new page takes one frame. If its table is absent, mapping the page takes another frame for the table. Both remain allocated after unmapping. Explicitly releasing the table and returning the data to the PMM recover one frame each.
 
+### Initial heap region
+
+Following the [heap design](decisions/heap.md), [heap_init()](../src/kernel/memory/heap.c) requires an empty PDE[768] and maps 16 writable supervisor pages in [0xC0000000, 0xC0010000). The PMM supplies 16 data frames and one table frame. A repeat call returns false without changing mappings.
+
+If VMM fails, the kernel first returns the pending unmapped frame. On PMM or VMM failure, `rollback_pages()` walks installed pages backwards, translates each address, removes the mapping and returns the frame. It then releases the empty table if created. Cleanup failure halts the kernel. The message `[HEAP] Mapped 16 pages` confirms that the pages are ready. The message follows validation of the initial block. The payload is not zeroed.
+
+### Block header and alignment
+
+After mapping all pages, `heap_init()` writes a `heap_block_t` header at `0xC0000000`. Its two `uint32_t` fields hold the total size `size = 65536` and the free flag `is_free = 1` (0 means occupied). In GDB after initialization, `x/2uw 0xC0000000` should show 65536 and 1. The payload starts at `0xC0000008`.
+
+`block_size()` returns 0 for a zero request or more than 65528 bytes. Checking before addition prevents overflow. The payload rounds up to a multiple of 8 before adding the 8-byte header. The minimum block occupies 16 bytes.
+
+`heap_validate()` requires a mapped heap. Before reading a header it checks address alignment and room for a minimum block. It then checks the flag, size divisibility by 8 and size bounds against the remaining bytes. The walk must end exactly at `0xC0010000`. Validation failure during initialization rolls back all pages. Structural checks cannot detect corruption that preserves a valid layout.
+
+### Allocation and block splitting
+
+Call [`void *kmalloc(size_t size)`](../include/kernel/memory/heap.h) with IF=0 outside interrupt handlers. After validating the initial block, `heap_init()` sets `heap_ready`. Before that point, for zero bytes or for requests above 65528 bytes, the function returns `NULL` without touching headers.
+
+First, `heap_validate()` checks the entire heap. Even an error detected in the last block makes `kmalloc()` return `NULL` with headers unchanged. First fit then scans in ascending address order. The first free block large enough for the result of `block_size()` gets `is_free = 0`. The expression `block + 1` skips one header and yields an 8-byte aligned payload address. The payload is uninitialized. If no block fits, the result is `NULL`.
+
+Before marking the block occupied, `split_block()` subtracts the aligned request including its header from the block size. The search has already checked that the request fits. For a remainder of 0 or 8 bytes, the block retains its original size. With at least `block_size(1)` (16 bytes) left, the function writes a free header at `(uintptr_t)block + required` and shrinks the original block to `required`. Both sizes are multiples of 8 and add up to the original size, keeping the next block in place.
+
+On a fresh heap, `kmalloc(128)` returns `0xC0000008`. In GDB after this call, `x/2uw 0xC0000000` should show 136 and 0, and `x/2uw 0xC0000088` should show 65400 and 1. Then `kmalloc(256)` returns `0xC0000090` and leaves a free block of 65136 bytes.
+
+### Freeing a block
+
+Call `void kfree(void *ptr)` with IF=0 outside interrupt handlers. `kfree(NULL)` always returns silently. For other addresses the function checks heap readiness, the range [0xC0000008, 0xC0010000), 8-byte alignment and the entire layout through `heap_validate()`.
+
+The function walks headers from the heap base and compares `ptr` with `block + 1` without dereferencing the supplied pointer. Only an exact match with a live payload start sets `is_free` to 1. Errors and double frees produce a diagnostic and leave the layout unchanged. Once an address is reused, a stale pointer is indistinguishable from the new one.
+
+For example, after `a = kmalloc(128)` and `b = kmalloc(256)`, calling `kfree(a)` leaves a free 136-byte block. In GDB, `x/2uw 0xC0000000` should show 136 and 1. Then `kmalloc(64)` returns the same address and leaves 64 bytes free. Do not use the old pointer after release. Data remains intact until overwritten, pages stay mapped and the heap retains its frames.
+
+### Coalescing free blocks
+
+During the search, `kfree()` remembers the previous block. After releasing a block it adds the size of the right neighbor if its header lies below `0xC0010000` and it is free. If the previous block exists and is free, its size then increases by the entire combined size. The boundary check prevents reading past the heap. Sizes include headers, so absorbed headers become part of the free payload. Live objects stay in place.
+
+Checking one neighbor on each side suffices. The heap starts with one block, splitting leaves at most one free remainder and each release immediately merges adjacent free blocks. A live block can still separate two free regions.
+
+On a fresh heap allocate 128, 256 and 512 bytes. Free the first and third blocks, then the middle one. In GDB, `x/2uw 0xC0000000` should show 65536 and 1. Now `kmalloc(65528)` can use the entire heap again.
+
+### Heap error checks
+
+As of step 11.1.8, `heap_validate()` tracks whether the previous block was free. Two consecutive free blocks violate the coalescing invariant. `heap_error()` prints the reason and virtual address of the first violation detected. For example, `[HEAP] Adjacent free blocks at 0xc0000088` identifies the second header in the pair. If only 8 bytes remain, `[HEAP] Incomplete block at 0xc000fff8` identifies the start of the remainder without reading it.
+
+The 65528-byte request limit is checked before rounding. The walk compares each size to the remaining space before adding it to the offset. Splitting subtracts only a size known to fit, and merged blocks span at most 65536 bytes in total. These guarantees assume no concurrent heap changes.
+
+On detected corruption, `kmalloc()` and `kfree()` leave every heap byte unchanged. After coalescing, a repeated free of an absorbed block produces `Not a block start in kfree`, while the surviving free block start produces `Double free`.
+
 ## 8. Exceptions and hardware interrupts
 
 The GDT defines flat Ring 0 code (selector `0x08`) and data (`0x10`) segments. `gdt_load()` loads GDTR, updates the segment registers and performs a far jump to reload CS. The IDT associates vectors with entry points. `idt_load()` loads IDTR.
@@ -285,10 +338,13 @@ The [Makefile](../Makefile) uses GNU Make, i686-elf-gcc, NASM and i686-elf-ld. E
 |---|---|---|
 | `make iso` | `build/obj/` | `build/houston.elf` |
 | `make iso VMM_TESTS=1` | `build/vmm-tests/obj/` | `build/vmm-tests/houston.elf` |
+| `make iso HEAP_TESTS=1` | `build/heap-tests/obj/` | `build/heap-tests/houston.elf` |
 
 The `iso` target copies the selected ELF and GRUB configuration into the image tree and runs `grub-mkrescue`. The shared file `build/houston.iso` holds the most recent ISO build. Switching configurations requires no cleanup. `make clean` removes the entire `build/` directory.
 
-## 10. VMM integration tests
+## 10. Integration tests
+
+### VMM
 
 Only with `VMM_TESTS=1` does Make include the test source and define the macro that enables the call to [vmm_run_tests()](../src/kernel/tests/vmm_test.c) after recursive mapping verification succeeds. The standard ELF omits the test module.
 
@@ -307,6 +363,12 @@ Each test saves both PMM counters before starting and checks that they return to
 
 See the [README](../README.md) for run commands. At stage 7.7 the suite passed in QEMU with one CPU and 32, 64 and 128 MiB of RAM. R4 covered both builds with 64 MiB. These results come from previously accepted stages.
 
+### Kernel heap
+
+The [12 heap tests](../src/kernel/tests/heap_test.c) run only with `HEAP_TESTS=1`, which excludes `VMM_TESTS=1`. Tests 1–6 cover initial state, allocation, alignment, splitting, first fit and all four neighbor combinations. Tests 7–11 check cross-page data, size limits, invalid pointers, exhaustion and fragmentation. Test 12 allocates 4096 one-byte objects per pass and frees them in forward, reverse and permuted order. It derives addresses from verified 16-byte spacing to avoid a large stack array.
+
+After each test, the test-only `heap_test_is_empty()` validates the layout and checks for one free block. The runner allocates and releases 65528 bytes, checks the empty heap again and compares both PMM counters to their initial values. Failure stops the suite. At step 11.2 QEMU passed 12/12 with 32, 64 and 128 MiB and one CPU, including a GRUB ISO check at 64 MiB.
+
 ## 11. Current limitations
 
-The kernel has no kernel heap, kernel threads, scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
+The kernel has no kernel threads, scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
