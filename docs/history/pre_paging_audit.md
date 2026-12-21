@@ -1,4 +1,6 @@
 > **Исторический отчёт.** Ниже сохранён исходный документ своего этапа. Текущее состояние ядра описано в [архитектуре Houston](../architecture.md).
+>
+> **Current frame layout.** The error code offset of 40 bytes reported below is historical. In the [current 52-byte interrupt frame](../../include/arch/i386/idt.h), `err` is at byte offset 36 and `eip` at byte offset 40.
 
 # Houston — Pre-Paging Technical Audit (Final)
 

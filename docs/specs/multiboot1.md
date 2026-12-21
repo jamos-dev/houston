@@ -1,151 +1,157 @@
-> **Историческая техническая спецификация.** Ниже сохранён исходный документ своего этапа. Текущее состояние ядра описано в [архитектуре Houston](../architecture.md).
+**English** · [Русский](../ru/specs/multiboot1.md)
+
+> **Historical technical specification.** This is an English translation of the original assignment. See the [Houston architecture](../architecture.md) for the current implementation.
+>
+> The header example in section 5 uses `0x00000043`. The [current entry point](../../src/arch/i386/boot/entry.asm) uses `0x00000003`. Bit 6 in section 8 belongs to the MBI `flags` field. Paths and commands in this assignment reflect that stage.
+>
+> **Section 13 example.** The current `multiboot_init()` returns `0` on success and `-1` on failure. The example’s `!multiboot_init(...)` would therefore trigger on success. The [current kernel](../../src/kernel/core/main.c) checks for failure with `multiboot_init(...) != 0`.
 
 # Houston OS
 ## Roadmap Stage: Multiboot 1 Support
 
-## 1. Цель этапа
+## 1. Stage goal
 
-Реализовать полноценную поддержку GNU Multiboot 1 в ядре Houston OS.
+Implement full GNU Multiboot 1 support in the Houston OS kernel.
 
-Multiboot должен обеспечить получение ядром информации от загрузчика GRUB, включая:
+Multiboot must let the kernel obtain the following information from GRUB.
 
-- Информацию о загрузчике.
-- Информацию о доступной памяти.
-- Карту физической памяти (Memory Map).
-- Командную строку ядра.
-- Информацию о загрузочных модулях.
-- Информацию о загрузочном устройстве.
+- Bootloader information.
+- Available memory.
+- Physical memory map.
+- Kernel command line.
+- Boot modules.
+- Boot device.
 
-Главная задача этого этапа — создать надёжный механизм получения и обработки загрузочной информации, который в дальнейшем будет использоваться другими подсистемами ядра.
+The main goal is to provide a reliable way to receive and process boot information for use by other kernel subsystems.
 
-В частности, Memory Map станет основой для будущего Physical Memory Manager (PMM).
+In particular, the memory map will form the basis of the future physical memory manager (PMM).
 
 ---
 
-## 2. Существующая инфраструктура
+## 2. Existing infrastructure
 
-Следующие компоненты Houston OS уже реализованы:
+Houston OS already implements the following components.
 
-- Первоначальная загрузка ядра.
-- Существующая точка входа (Entry Point).
-- Инициализация стека.
+- Initial kernel boot.
+- Kernel entry point.
+- Stack initialization.
 - GDT.
 - IDT.
-- Базовая инфраструктура ядра.
-- Существующая система сборки.
+- Basic kernel infrastructure.
+- Build system.
 
-Все эти компоненты считаются завершёнными.
+Treat all these components as complete.
 
-### 2.1. Строгие ограничения
+### 2.1. Strict constraints
 
-ЗАПРЕЩЕНО без необходимости:
+The following changes are **prohibited unless necessary**.
 
-- Переписывать Entry Point.
-- Повторно реализовывать GDT.
-- Повторно реализовывать IDT.
-- Создавать дополнительный механизм инициализации стека.
-- Заменять существующую систему обработки прерываний.
-- Создавать альтернативную систему вывода.
-- Переписывать linker script без обоснованной необходимости.
-- Менять архитектуру существующих подсистем.
+- Rewriting the entry point.
+- Reimplementing the GDT.
+- Reimplementing the IDT.
+- Adding another stack initialization mechanism.
+- Replacing the existing interrupt handling system.
+- Creating an alternative output system.
+- Rewriting the linker script without justification.
+- Changing the architecture of existing subsystems.
 
-Если для интеграции Multiboot необходимо изменить существующий код, агент обязан сначала объяснить причину и минимальный объём необходимых изменений.
+If Multiboot integration requires changes to existing code, the agent must first explain why and identify the smallest set of changes needed.
 
 ---
 
-## 3. Технологический стек
+## 3. Technology stack
 
-Архитектура:
+Architecture
 - x86.
 - i386.
 - 32-bit Protected Mode.
 
-Язык:
+Languages
 - C (Freestanding).
 - NASM.
 
-Формат ядра:
+Kernel format
 - ELF32.
 - ELF executable.
 
-Загрузчик:
+Bootloader
 - GNU GRUB 2.
 
-Протокол:
+Protocol
 - GNU Multiboot 1.
 
-Среда тестирования:
+Test environment
 - QEMU.
 
-Компилятор:
-- Использовать существующий cross-compiler проекта.
+Compiler
+- Use the project's existing cross-compiler.
 
-Не использовать Multiboot 2.
+Do not use Multiboot 2.
 
-Не смешивать структуры и константы двух версий протокола.
+Keep structures and constants from the two protocol versions separate.
 
 ---
 
-## 4. Этап 1. Аудит существующей загрузки
+## 4. Step 1. Audit the existing boot sequence
 
-Перед написанием кода провести аудит проекта.
+Audit the project before writing code.
 
-Изучить:
+Review the following components.
 
-1. Текущий Entry Point.
-2. Все загрузочные ASM-файлы.
+1. Current entry point.
+2. All boot assembly files.
 3. Linker script.
 4. kernel_main.
-5. Систему сборки.
-6. Существующий механизм инициализации GDT.
-7. Существующий механизм инициализации IDT.
-8. Систему вывода сообщений.
-9. Текущую структуру директорий.
+5. Build system.
+6. Existing GDT initialization.
+7. Existing IDT initialization.
+8. Message output system.
+9. Current directory layout.
 
-Определить:
+Determine the following.
 
-- Где GRUB передаёт управление ядру.
-- Где происходит инициализация стека.
-- В какой момент можно безопасно сохранить EAX и EBX.
-- Где удобнее вызвать Multiboot initialization.
-- Как передать параметры из ASM в C.
-- Где расположен Multiboot Header.
+- Where GRUB transfers control to the kernel.
+- Where the stack is initialized.
+- When EAX and EBX can safely be saved.
+- Where to call Multiboot initialization.
+- How to pass arguments from assembly to C.
+- Where the Multiboot header resides.
 
-После аудита предоставить краткий план изменений.
+After the audit, provide a brief plan of changes.
 
-Не приступать к реализации, пока не определены точки интеграции.
+Identify the integration points before starting implementation.
 
 ---
 
-## 5. Этап 2. Multiboot Header
+## 5. Step 2. Multiboot header
 
-### 5.1. Назначение
+### 5.1. Purpose
 
-Multiboot Header сообщает GRUB, что ELF-файл является ядром, совместимым с Multiboot 1.
+The Multiboot header tells GRUB that the ELF file contains a Multiboot 1 kernel.
 
-GRUB ищет этот заголовок в начале файла.
+GRUB searches for this header near the beginning of the file.
 
-По спецификации заголовок должен:
+The specification requires the header to meet these conditions.
 
-- Находиться в первых 8192 байтах файла.
-- Быть выровнен на 4 байта.
-- Содержать корректный Magic.
-- Содержать Flags.
-- Содержать Checksum.
+- Fit entirely within the first 8192 bytes of the file.
+- Have 4-byte alignment.
+- Contain the correct magic value.
+- Contain flags.
+- Contain a checksum.
 
-### 5.2. Константы
+### 5.2. Constants
 
-Определить:
+Define the following constants.
 
 MULTIBOOT_HEADER_MAGIC = 0x1BADB002
 
 MULTIBOOT_BOOTLOADER_MAGIC = 0x2BADB002
 
-Использовать Flags:
+Use the following flags.
 
 MULTIBOOT_FLAGS = 0x00000043
 
-Расшифровка:
+Flag meanings
 
 BIT 0:
 Align modules on page boundaries.
@@ -160,19 +166,19 @@ Checksum:
 
 checksum = -(MULTIBOOT_HEADER_MAGIC + MULTIBOOT_FLAGS)
 
-Обязательно проверить:
+Verify the following equality.
 
 magic + flags + checksum = 0
 
-Все три поля должны иметь размер 32 бита.
+All three fields must be 32 bits wide.
 
-### 5.3. Реализация
+### 5.3. Implementation
 
-Создать или адаптировать существующий файл:
+Create or adapt the following file.
 
 boot/multiboot.asm
 
-Пример:
+Example
 
 ```nasm
 section .multiboot_header
@@ -184,76 +190,76 @@ multiboot_header:
     dd -(0x1BADB002 + 0x00000043)
 ```
 
-Не дублировать заголовок в нескольких файлах.
+Keep a single copy of the header.
 
-### 5.4. Интеграция с linker script
+### 5.4. Linker script integration
 
-Проверить, что секция .multiboot_header:
+Check that the .multiboot_header section meets these requirements.
 
-- Не удаляется линкером.
-- Расположена в ELF-файле.
-- Расположена до остальных секций ядра.
-- Находится в первых 8192 байтах ELF-файла.
-- Имеет необходимое выравнивание.
+- The linker retains it.
+- It appears in the ELF file.
+- It precedes the other kernel sections.
+- It fits within the first 8192 bytes of the ELF file.
+- It has the required alignment.
 
-При необходимости использовать KEEP() в linker script.
+Use KEEP() in the linker script if necessary.
 
-Не менять адрес загрузки ядра без необходимости.
+Keep the kernel load address unchanged unless a change is necessary.
 
-### 5.5. Проверка
+### 5.5. Verification
 
-Выполнить:
+Run the following command.
 
 ```bash
 grub-file --is-x86-multiboot kernel.elf
 ```
 
-Ожидается успешное завершение.
+Expect a successful exit.
 
-Дополнительно:
+Also run these commands.
 
 ```bash
 readelf -S kernel.elf
 objdump -h kernel.elf
 ```
 
-Проверить реальное файловое смещение заголовка, а не только виртуальный адрес секции.
+Check the actual file offset of the header as well as the section's virtual address.
 
 ---
 
-## 6. Этап 3. Передача параметров от GRUB
+## 6. Step 3. Receiving arguments from GRUB
 
-### 6.1. Регистры
+### 6.1. Registers
 
-Multiboot 1 передаёт управление ядру со следующими значениями:
+When Multiboot 1 transfers control to the kernel, the registers hold these values.
 
 - EAX = `0x2BADB002`
-- EBX = физический адрес Multiboot Information Structure.
+- EBX = physical address of the Multiboot Information structure.
 
-Эти значения необходимо сохранить до того, как существующий код начнёт использовать регистры для других целей.
+Save these values before existing code reuses the registers.
 
-### 6.2. Интеграция с Entry Point
+### 6.2. Entry point integration
 
-Не создавать новую точку входа.
+Do not create a new entry point.
 
-Использовать существующий Entry Point.
+Use the existing entry point.
 
-Внести минимальные изменения, необходимые для сохранения параметров Multiboot.
+Make only the changes needed to preserve the Multiboot arguments.
 
-Сохранить:
+Save both values.
 
 - Multiboot Magic.
-- Адрес MBI.
+- MBI address.
 
-Важно:
+**Important**
 
-Сохранение должно происходить до вызова функций или кода, который может изменить EAX и EBX.
+Save the values before calling functions or running code that might change EAX and EBX.
 
-### 6.3. Передача в C
+### 6.3. Passing arguments to C
 
-Передать два параметра существующей функции kernel_main либо использовать существующий механизм передачи boot context.
+Pass two arguments to the existing kernel_main function or use the existing boot context mechanism.
 
-Предпочтительный интерфейс:
+Preferred interface
 
 ```c
 void kernel_main(
@@ -262,38 +268,38 @@ void kernel_main(
 );
 ```
 
-Соблюдать ABI используемого компилятора.
+Follow the compiler's ABI.
 
-Если существующий kernel_main имеет другую сигнатуру, сначала определить наиболее безопасный способ интеграции.
+If kernel_main already has a different signature, first determine the safest way to integrate the arguments.
 
-### 6.4. Проверка
+### 6.4. Verification
 
-При запуске вывести:
+Print the following information at startup.
 
 ```text
 [BOOT] Multiboot Magic: 0x2BADB002
 [BOOT] Multiboot Info Address: 0xXXXXXXXX
 ```
 
-Если Magic не соответствует ожидаемому значению:
+If the magic value differs from the expected value, take these steps.
 
-- Не продолжать Multiboot initialization.
-- Вывести ошибку через существующую систему вывода.
-- Остановить выполнение ядра.
+- Stop Multiboot initialization.
+- Report the error through the existing output system.
+- Halt the kernel.
 
 ---
 
-## 7. Этап 4. Определение структур Multiboot
+## 7. Step 4. Defining Multiboot structures
 
-Создать:
+Create the following file.
 
 `include/boot/multiboot.h`
 
-Использовать только фиксированные типы.
+Use only fixed-width types.
 
 ### 7.1. Multiboot Information Structure
 
-Реализовать структуру:
+Implement this structure.
 
 ```c
 struct multiboot_info {
@@ -333,16 +339,16 @@ struct multiboot_info {
 } __attribute__((packed));
 ```
 
-Размер структуры должен составлять 88 байт.
+The structure must occupy 88 bytes.
 
-Обязательно добавить compile-time проверки:
+Add compile-time checks.
 
 ```c
 _Static_assert(sizeof(struct multiboot_info) == 88,
                "Invalid Multiboot Info size");
 ```
 
-Проверить также `offsetof` ключевых полей:
+Also check the `offsetof` values of key fields.
 
 - flags = 0
 - mem_lower = 4
@@ -352,21 +358,21 @@ _Static_assert(sizeof(struct multiboot_info) == 88,
 - mmap_addr = 48
 - boot_loader_name = 64
 
-### 7.2. Важное правило
+### 7.2. Address handling
 
-Все адреса, передаваемые Multiboot, первоначально являются физическими адресами.
+All addresses supplied by Multiboot are initially physical addresses.
 
-Не заменять `uint32_t` на обычные C-указатели непосредственно в структуре.
+Keep `uint32_t` fields in the structure instead of replacing them with native C pointers.
 
-Преобразование физического адреса в указатель должно выполняться отдельно и осознанно.
+Convert physical addresses to pointers explicitly in a separate step.
 
-На текущем этапе Paging ещё не используется, поэтому допускается прямое обращение к физическим адресам при условии, что существующая схема размещения ядра и доступ к памяти это позволяют.
+At this stage paging is still disabled. Direct access to physical addresses is acceptable if the existing kernel layout and memory access rules allow it.
 
 ---
 
-## 8. Этап 5. Обработка MBI Flags
+## 8. Step 5. Handling MBI flags
 
-Определить:
+Define the following flags.
 
 ```c
 #define MULTIBOOT_INFO_MEMORY       (1u << 0)
@@ -383,59 +389,59 @@ _Static_assert(sizeof(struct multiboot_info) == 88,
 #define MULTIBOOT_INFO_VBE_INFO     (1u << 11)
 ```
 
-Перед использованием любого поля MBI проверять соответствующий бит.
+Check the corresponding bit before using any MBI field.
 
-Например:
+Example
 
 ```c
 if (mbi->flags & MULTIBOOT_INFO_MEMORY) {
-    // Можно использовать mem_lower и mem_upper.
+    // The mem_lower and mem_upper fields are available.
 }
 ```
 
-Не предполагать, что все поля заполнены.
+Do not assume that every field is populated.
 
 ---
 
-## 9. Этап 6. Получение информации о загрузчике
+## 9. Step 6. Reading bootloader information
 
-Создать:
+Create the following file.
 
 `kernel/boot/multiboot.c`
 
-Реализовать функцию:
+Implement this function.
 
 ```c
 void multiboot_print_info(const struct multiboot_info *mbi);
 ```
 
-Функция должна выводить:
+The function must print the following information.
 
 - Multiboot Magic.
-- Адрес MBI.
-- Название загрузчика.
-- Командную строку.
-- Информацию о памяти.
-- Загрузочное устройство.
-- Количество модулей.
+- MBI address.
+- Bootloader name.
+- Command line.
+- Memory information.
+- Boot device.
+- Module count.
 
 ### 9.1. Bootloader Name
 
-Проверить:
+Check this flag.
 
 `MULTIBOOT_INFO_BOOT_LOADER`
 
-Если флаг установлен:
+When the flag is set, follow these steps.
 
-Получить строку по физическому адресу `boot_loader_name`.
+Read the string at physical address `boot_loader_name`.
 
-Вывести:
+Print the result.
 
 ```text
 [BOOT] Bootloader: GRUB ...
 ```
 
-Если флаг отсутствует:
+If the flag is clear, print this message.
 
 ```text
 [BOOT] Bootloader: Unknown
@@ -443,76 +449,76 @@ void multiboot_print_info(const struct multiboot_info *mbi);
 
 ### 9.2. Command Line
 
-Проверить:
+Check this flag.
 
 `MULTIBOOT_INFO_CMDLINE`
 
-Получить строку по адресу `cmdline`.
+Read the string at address `cmdline`.
 
-Вывести:
+Print the result.
 
 ```text
 [BOOT] Kernel command line: ...
 ```
 
-Если информации нет:
+If the information is missing, print this message.
 
 ```text
 [BOOT] Kernel command line: Not provided
 ```
 
-Реализовать ограничение максимальной длины выводимой строки.
+Limit the maximum length of printed strings.
 
-Не допускать бесконечного чтения при отсутствии завершающего нуля.
+Bound reads even when a string has no terminating zero.
 
 ### 9.3. Memory Information
 
-Проверить:
+Check this flag.
 
 `MULTIBOOT_INFO_MEMORY`
 
-Вывести:
+Print both fields.
 
 - `mem_lower`.
 - `mem_upper`.
 
-Значения указываются в KiB.
+Values are in KiB.
 
-Важно:
+**Important**
 
-`mem_lower` и `mem_upper` не являются заменой Memory Map.
+Neither `mem_lower` nor `mem_upper` replaces the memory map.
 
-В дальнейшем для управления физической памятью использовать Memory Map.
+Use the memory map for physical memory management in later stages.
 
 ### 9.4. Boot Device
 
-Проверить:
+Check this flag.
 
 `MULTIBOOT_INFO_BOOTDEV`
 
-Вывести исходное значение `boot_device`.
+Print the raw `boot_device` value.
 
-При необходимости декодировать поля согласно спецификации Multiboot 1.
+If needed, decode the fields according to the Multiboot 1 specification.
 
-Не интерпретировать его как обычный физический адрес.
+Do not interpret the value as an ordinary physical address.
 
 ---
 
-## 10. Этап 7. Реализация Memory Map
+## 10. Step 7. Implementing the memory map
 
-Это основная часть текущего этапа.
+This is the main part of the current stage.
 
-Создать:
+Create the following file.
 
 `kernel/boot/multiboot_mmap.c`
 
-Memory Map описывает физические области памяти системы.
+The memory map describes physical memory regions in the system.
 
-Она будет использоваться при реализации PMM.
+The PMM will use this map.
 
-### 10.1. Структура записи
+### 10.1. Entry layout
 
-Реализовать:
+Implement the following structure.
 
 ```c
 struct multiboot_mmap_entry {
@@ -523,21 +529,21 @@ struct multiboot_mmap_entry {
 } __attribute__((packed));
 ```
 
-Стандартный размер записи:
+Standard entry size
 
-24 байта.
+24 bytes.
 
-Но нельзя предполагать, что каждая запись обязательно имеет такой размер.
+Individual entries may have a different size.
 
-Поле `size` описывает размер данных после самого поля `size`.
+The `size` field counts the bytes following the `size` field itself.
 
-Полный размер записи:
+Total entry size
 
 `entry->size + sizeof(entry->size)`
 
-### 10.2. Типы памяти
+### 10.2. Memory types
 
-Определить:
+Define the following types.
 
 ```c
 #define MULTIBOOT_MEMORY_AVAILABLE 1
@@ -547,73 +553,73 @@ struct multiboot_mmap_entry {
 #define MULTIBOOT_MEMORY_BADRAM    5
 ```
 
-Интерпретация:
+Interpret the values as follows.
 
-- AVAILABLE: область доступна для использования.
-- RESERVED: зарезервированная область.
+- AVAILABLE means usable memory.
+- RESERVED means reserved memory.
 - ACPI: ACPI Reclaimable Memory.
 - NVS: ACPI Non-Volatile Storage.
-- BADRAM: повреждённая область памяти.
+- BADRAM means faulty memory.
 
-Не считать RESERVED, ACPI, NVS и BADRAM доступной памятью для обычного выделения.
+Exclude RESERVED, ACPI, NVS and BADRAM regions from ordinary allocation.
 
-### 10.3. Алгоритм обхода
+### 10.3. Traversal algorithm
 
-Реализовать функцию:
+Implement this function.
 
 ```c
 void multiboot_print_mmap(const struct multiboot_info *mbi);
 ```
 
-Алгоритм:
+Follow these steps.
 
-1. Проверить указатель MBI.
-2. Проверить `MULTIBOOT_INFO_MEM_MAP`.
-3. Проверить `mmap_addr`.
-4. Проверить `mmap_length`.
-5. Вычислить конец области Memory Map с защитой от переполнения.
-6. Установить указатель на начало карты.
-7. Пока текущая позиция меньше конца:
-   - Проверить, что осталось достаточно байтов для поля `size`.
-   - Прочитать `size`.
-   - Проверить минимально допустимый размер записи.
-   - Проверить, что вся запись помещается в оставшуюся область.
-   - Получить `addr`.
-   - Получить `len`.
-   - Получить `type`.
-   - Вывести информацию.
-   - Перейти к следующей записи.
+1. Validate the MBI pointer.
+2. Check `MULTIBOOT_INFO_MEM_MAP`.
+3. Validate `mmap_addr`.
+4. Validate `mmap_length`.
+5. Compute the end of the memory map with overflow checks.
+6. Point to the start of the map.
+7. While the current position is below the end, repeat these steps.
+   - Check that enough bytes remain for the `size` field.
+   - Read `size`.
+   - Check the minimum valid entry size.
+   - Verify that the entire entry fits in the remaining region.
+   - Read `addr`.
+   - Read `len`.
+   - Read `type`.
+   - Print the information.
+   - Advance to the next entry.
 
-Формула перехода:
+Use this formula to advance.
 
 `next = current + sizeof(uint32_t) + entry->size`
 
-Не использовать:
+Avoid this calculation.
 
 `mmap_length / sizeof(struct multiboot_mmap_entry)`
 
-Такой алгоритм некорректен, поскольку записи могут иметь расширенный размер.
+It gives incorrect results because entries may contain extensions.
 
-### 10.4. Проверки
+### 10.4. Validation
 
-Обязательно проверять:
+Check all of these conditions.
 
-- `size` не равен нулю.
-- `size` достаточен для обязательных полей.
-- Запись не выходит за границы `mmap_length`.
-- Нет переполнения при вычислении следующего адреса.
-- `mmap_length` не равен нулю.
-- Количество обработанных записей ограничено размером карты.
+- `size` is nonzero.
+- `size` covers all mandatory fields.
+- The entry fits within `mmap_length`.
+- Computing the next address does not overflow.
+- `mmap_length` is nonzero.
+- The map size bounds the number of entries processed.
 
-При обнаружении повреждённой записи:
+On encountering a malformed entry, take these steps.
 
-- Вывести диагностическое сообщение.
-- Прекратить разбор.
-- Не обращаться к следующей записи.
+- Print a diagnostic message.
+- Stop parsing.
+- Do not access the next entry.
 
-### 10.5. Вывод
+### 10.5. Output
 
-Формат:
+Output format
 
 ```text
 [MMAP] Physical Memory Map:
@@ -627,21 +633,21 @@ void multiboot_print_mmap(const struct multiboot_info *mbi);
 [MMAP] Type: AVAILABLE
 ```
 
-Адреса и размеры обязательно выводить как 64-битные значения.
+Always print addresses and sizes as 64-bit values.
 
-Не обрезать значения до `uint32_t`.
+Avoid truncating values to `uint32_t`.
 
-Не выводить фиктивные данные при отсутствии Memory Map.
+Never print fabricated data when the memory map is missing.
 
 ---
 
-## 11. Этап 8. Подготовка данных для будущего PMM
+## 11. Step 8. Preparing data for the future PMM
 
-На данном этапе не реализовывать сам Physical Memory Manager.
+Leave implementation of the physical memory manager for a later stage.
 
-Однако необходимо создать удобный интерфейс получения информации о физических областях памяти.
+Provide a convenient interface for retrieving physical memory region information.
 
-Предлагаемый интерфейс:
+Proposed interface
 
 ```c
 struct memory_region {
@@ -651,40 +657,40 @@ struct memory_region {
 };
 ```
 
-Предусмотреть возможность последующего преобразования записей Multiboot Memory Map в массив `memory_region`.
+Allow for later conversion of Multiboot memory map entries into an array of `memory_region` structures.
 
-В дальнейшем PMM сможет использовать этот массив для определения:
+The PMM will be able to use this array to identify the following regions.
 
-- Свободных областей памяти.
-- Зарезервированных областей.
-- Областей ядра.
-- Областей загрузочных модулей.
-- Областей, которые нельзя использовать.
+- Free memory.
+- Reserved regions.
+- Regions occupied by the kernel.
+- Regions occupied by boot modules.
+- Unusable regions.
 
-Важно:
+**Important**
 
-Multiboot Memory Map не гарантирует, что каждая область AVAILABLE свободна для немедленного использования.
+The Multiboot memory map does not guarantee that every AVAILABLE region is immediately free for use.
 
-Нужно учитывать память, занятую:
+Account for memory occupied by the following components.
 
-- Ядром.
-- Стеком.
+- Kernel.
+- Stack.
 - Multiboot Information Structure.
 - Memory Map.
-- Загрузочными модулями.
-- Другими необходимыми структурами.
+- Boot modules.
+- Other required structures.
 
-Сейчас достаточно предусмотреть архитектуру, позволяющую учитывать эти ограничения в будущем.
+For now, the design only needs to accommodate these constraints in the future.
 
 ---
 
-## 12. Этап 9. Обработка загрузочных модулей
+## 12. Step 9. Handling boot modules
 
-Проверить:
+Check this flag.
 
 `MULTIBOOT_INFO_MODS`
 
-Структура дескриптора:
+Descriptor layout
 
 ```c
 struct multiboot_module {
@@ -695,60 +701,60 @@ struct multiboot_module {
 } __attribute__((packed));
 ```
 
-Размер:
+Size
 
-16 байт.
+16 bytes.
 
-Если `mods_count > 0`:
+When `mods_count > 0`, follow these steps.
 
-1. Получить массив дескрипторов.
-2. Вывести количество модулей.
-3. Для каждого модуля вывести:
-   - Начальный физический адрес.
-   - Конечный физический адрес.
-   - Размер.
-   - Command Line модуля, если присутствует.
+1. Locate the descriptor array.
+2. Print the module count.
+3. For each module, print the following information.
+   - Starting physical address.
+   - Ending physical address.
+   - Size.
+   - Module command line, if present.
 
-Проверить:
+Verify these conditions.
 
 - `mod_end >= mod_start`.
-- Отсутствие переполнения при вычислении размера.
-- Корректность адреса массива.
-- Отсутствие выхода за пределы доступной памяти.
+- The size calculation does not overflow.
+- The array address is valid.
+- All accesses stay within accessible memory.
 
-Загрузка и интерпретация содержимого модулей пока не требуется.
+Loading and interpreting module contents is outside this stage.
 
 ---
 
-## 13. Этап 10. Интеграция в инициализацию ядра
+## 13. Step 10. Integrating with kernel initialization
 
-Multiboot должен инициализироваться в правильном месте существующей последовательности запуска.
+Initialize Multiboot at the appropriate point in the existing startup sequence.
 
-Не изменять порядок инициализации уже существующих подсистем без необходимости.
+Preserve the initialization order of existing subsystems unless a change is necessary.
 
-Рекомендуемая последовательность:
+Recommended sequence
 
-1. Существующий Entry Point.
-2. Существующая настройка стека.
-3. Существующая инициализация GDT.
-4. Существующая инициализация IDT.
-5. Инициализация базового вывода.
-6. Проверка Multiboot Magic.
-7. Проверка MBI.
-8. Обработка общей информации.
-9. Обработка Memory Map.
-10. Подготовка boot information для будущих подсистем.
+1. Existing entry point.
+2. Existing stack setup.
+3. Existing GDT initialization.
+4. Existing IDT initialization.
+5. Initialize basic output.
+6. Check the Multiboot magic value.
+7. Validate the MBI.
+8. Process general information.
+9. Process the memory map.
+10. Prepare boot information for future subsystems.
 
-Точный порядок должен быть адаптирован к существующей архитектуре Houston.
+Adapt the exact order to Houston's existing architecture.
 
-Пример использования:
+Usage example
 
 ```c
 void kernel_main(
     uint32_t multiboot_magic,
     uint32_t multiboot_info_address
 ) {
-    // Существующая инициализация ядра.
+    // Existing kernel initialization.
 
     if (!multiboot_init(
             multiboot_magic,
@@ -760,102 +766,102 @@ void kernel_main(
     multiboot_print_info(multiboot_get_info());
     multiboot_print_mmap(multiboot_get_info());
 
-    // Продолжение существующей загрузки ядра.
+    // Continue the existing kernel boot sequence.
 }
 ```
 
-Не копировать этот пример механически, если в проекте уже существует другой механизм инициализации.
+Adapt this example if the project already uses a different initialization mechanism.
 
 ---
 
-## 14. Этап 11. Обработка ошибок
+## 14. Step 11. Error handling
 
-Реализовать единый механизм обработки ошибок Multiboot.
+Implement a common mechanism for handling Multiboot errors.
 
-Предусмотреть следующие ситуации:
+Handle the following cases.
 
-- Неверный Multiboot Magic.
-- Нулевой адрес MBI.
-- Отсутствует Memory Map.
-- Пустая Memory Map.
-- Повреждённая запись Memory Map.
-- Некорректный размер записи.
-- Переполнение при вычислении адресов.
-- Отсутствует Command Line.
-- Отсутствует Bootloader Name.
-- Некорректные данные загрузочных модулей.
+- Incorrect Multiboot magic value.
+- Zero MBI address.
+- Missing memory map.
+- Empty memory map.
+- Corrupt memory map entry.
+- Invalid entry size.
+- Address calculation overflow.
+- Missing command line.
+- Missing bootloader name.
+- Invalid boot module data.
 
-Отсутствие необязательного поля не должно считаться критической ошибкой.
+A missing optional field is nonfatal.
 
-Критическими являются ситуации, при которых невозможно безопасно продолжать обработку загрузочной информации.
+Treat an error as critical when it prevents safe processing of the remaining boot information.
 
-Не допускать зависаний и чтения произвольной памяти при повреждённых структурах.
+Prevent hangs and arbitrary memory reads when structures are corrupt.
 
 ---
 
-## 15. Этап 12. Система сборки
+## 15. Step 12. Build system
 
-Обновить существующую систему сборки.
+Update the existing build system.
 
-Добавить новые исходники:
+Add the following source files.
 
 - `boot/multiboot.asm`
 - `kernel/boot/multiboot.c`
 - `kernel/boot/multiboot_mmap.c`
 
-Добавить необходимые include-директории.
+Add the required include directories.
 
-Проверить, что:
+Verify these conditions.
 
-- ASM собирается NASM.
-- C собирается cross-compiler.
-- Компоновка создаёт ELF32.
-- Multiboot Header не удаляется.
-- Entry Point остаётся существующим.
-- Все символы разрешаются корректно.
+- NASM assembles the assembly sources.
+- The cross-compiler compiles the C sources.
+- Linking produces ELF32.
+- The linker retains the Multiboot header.
+- The existing entry point remains in use.
+- All symbols resolve correctly.
 
-Не заменять существующую систему сборки новой.
+Keep the existing build system.
 
 ---
 
-## 16. Этап 13. Тестирование
+## 16. Step 13. Testing
 
-### 16.1. Проверка ELF
+### 16.1. ELF verification
 
-Выполнить:
+Run these commands.
 
 ```bash
 file kernel.elf
 readelf -h kernel.elf
 ```
 
-Проверить:
+Check for the following properties.
 
 - ELF32.
 - Machine: Intel 80386.
-- Корректный Entry Point.
+- Correct entry point.
 
-### 16.2. Проверка Multiboot
+### 16.2. Multiboot verification
 
-Выполнить:
+Run this command.
 
 ```bash
 grub-file --is-x86-multiboot kernel.elf
 ```
 
-Команда должна завершиться успешно.
+The command must exit successfully.
 
-### 16.3. Проверка загрузки
+### 16.3. Boot test
 
-Создать ISO существующим механизмом проекта.
+Create the ISO using the existing project workflow.
 
-Запустить:
+Run this command.
 
 ```bash
 qemu-system-i386 -cdrom houston.iso -m 128M
 ```
 
-Ожидаемый результат:
+Expected output
 
 ```text
 [BOOT] Houston OS starting...
@@ -867,37 +873,37 @@ qemu-system-i386 -cdrom houston.iso -m 128M
 [BOOT] Memory Map: OK
 ```
 
-### 16.4. Проверка Memory Map
+### 16.4. Memory map verification
 
-Проверить:
+Check the following conditions.
 
-- Карта содержит записи.
-- Записи обрабатываются корректно.
-- Адреса отображаются полностью.
-- Размеры отображаются полностью.
-- Типы памяти определяются правильно.
-- Обход завершается точно на конце карты.
+- The map contains entries.
+- The parser processes entries correctly.
+- The output shows full addresses.
+- The output shows full lengths.
+- Memory types are identified correctly.
+- Traversal ends exactly at the end of the map.
 
-### 16.5. Проверка дополнительных сценариев
+### 16.5. Additional scenarios
 
-Проверить обработку:
+Test handling of the following cases.
 
-- Отсутствующего Command Line.
-- Отсутствующего Bootloader Name.
-- Отсутствующей Memory Map.
-- Пустой Memory Map.
-- Некорректного размера записи.
-- Неверного Magic.
+- Missing command line.
+- Missing bootloader name.
+- Missing memory map.
+- Empty memory map.
+- Invalid entry size.
+- Incorrect magic value.
 
-Для проверки повреждённых структур по возможности использовать отдельные тесты парсера с искусственно созданными данными.
+Where possible, test corrupt structures in separate parser tests using synthetic data.
 
-Не пытаться специально передавать некорректные физические адреса в работающем ядре без механизма безопасной проверки диапазонов.
+Never deliberately pass invalid physical addresses to a running kernel without a safe range validation mechanism.
 
 ---
 
-## 17. Ожидаемая структура проекта
+## 17. Expected project layout
 
-Предпочтительная структура:
+Preferred layout
 
 ```text
 boot/
@@ -917,111 +923,111 @@ kernel/
     main.c
 ```
 
-Это рекомендация, а не требование к перестройке существующего проекта.
+This layout is a recommendation. It does not require restructuring the existing project.
 
-Если в Houston уже используются другие соглашения по организации файлов, придерживаться их.
+Follow Houston's existing file organization conventions if they differ.
 
 ---
 
-## 18. Критерии завершения
+## 18. Completion criteria
 
-Этап считается завершённым при выполнении всех условий.
+The stage is complete when all conditions hold.
 
 ### Multiboot Header
 
-- [ ] Заголовок реализован.
-- [ ] Заголовок соответствует Multiboot 1.
-- [ ] Заголовок находится в первых 8192 байтах ELF.
-- [ ] Заголовок выровнен на 4 байта.
-- [ ] Checksum корректен.
-- [ ] `grub-file` подтверждает совместимость.
+- [ ] The header is implemented.
+- [ ] The header conforms to Multiboot 1.
+- [ ] The header fits within the first 8192 bytes of the ELF file.
+- [ ] The header has 4-byte alignment.
+- [ ] The checksum is correct.
+- [ ] `grub-file` confirms compatibility.
 
 ### Boot Parameters
 
-- [ ] EAX сохраняется корректно.
-- [ ] EBX сохраняется корректно.
-- [ ] Magic проверяется.
-- [ ] Адрес MBI передаётся в C.
-- [ ] Существующая загрузка не нарушена.
+- [ ] EAX is preserved correctly.
+- [ ] EBX is preserved correctly.
+- [ ] The magic value is checked.
+- [ ] The MBI address is passed to C.
+- [ ] The existing boot sequence still works.
 
 ### MBI
 
-- [ ] Структура описана корректно.
-- [ ] Размер составляет 88 байт.
-- [ ] Проверены смещения ключевых полей.
-- [ ] Флаги корректно обрабатываются.
-- [ ] Необязательные поля проверяются перед использованием.
+- [ ] The structure is defined correctly.
+- [ ] The size is 88 bytes.
+- [ ] Key field offsets have been verified.
+- [ ] Flags are handled correctly.
+- [ ] Optional fields are checked before use.
 
 ### Memory Map
 
-- [ ] Структура записи реализована.
-- [ ] Обход выполняется с учётом динамического размера записей.
-- [ ] Проверяются границы.
-- [ ] Проверяются переполнения.
-- [ ] Типы памяти определяются правильно.
-- [ ] 64-битные адреса не обрезаются.
+- [ ] The entry structure is implemented.
+- [ ] Traversal accounts for variable entry sizes.
+- [ ] Bounds are checked.
+- [ ] Overflow is checked.
+- [ ] Memory types are identified correctly.
+- [ ] 64-bit addresses retain their full width.
 
 ### Additional Information
 
-- [ ] Bootloader Name обрабатывается.
-- [ ] Command Line обрабатывается.
-- [ ] Boot Device обрабатывается.
-- [ ] Modules обрабатываются.
+- [ ] The bootloader name is handled.
+- [ ] The command line is handled.
+- [ ] The boot device is handled.
+- [ ] Modules are handled.
 
 ### Integration
 
-- [ ] GDT не переписана.
-- [ ] IDT не переписана.
-- [ ] Существующий Entry Point сохранён.
-- [ ] Существующий стек не заменён.
-- [ ] Система сборки сохранена.
-- [ ] Kernel успешно собирается.
-- [ ] ISO создаётся.
-- [ ] QEMU загружает ядро.
-- [ ] В логах отображается Memory Map.
+- [ ] The original GDT implementation remains in place.
+- [ ] The original IDT implementation remains in place.
+- [ ] The existing entry point is preserved.
+- [ ] The existing stack is preserved.
+- [ ] The build system is preserved.
+- [ ] The kernel builds successfully.
+- [ ] ISO creation succeeds.
+- [ ] QEMU boots the kernel.
+- [ ] The logs show the memory map.
 
 ---
 
-## 19. Отчёт после реализации
+## 19. Implementation report
 
-После завершения агент должен предоставить отчёт:
+After completing the work, the agent must report the following.
 
-1. Какие компоненты реализованы.
-2. Какие файлы созданы.
-3. Какие файлы изменены.
-4. Какие изменения потребовались в существующей загрузке.
-5. Как организована передача Multiboot-параметров.
-6. Как реализован парсер Memory Map.
-7. Какие проверки безопасности добавлены.
-8. Результаты сборки.
-9. Результаты проверки `grub-file`.
-10. Результаты запуска QEMU.
-11. Какие проблемы остались.
+1. Components implemented.
+2. Files created.
+3. Files modified.
+4. Changes required in the existing boot sequence.
+5. How Multiboot arguments are passed.
+6. How the memory map parser works.
+7. Safety checks added.
+8. Build results.
+9. Results of the `grub-file` check.
+10. QEMU boot results.
+11. Remaining issues.
 
-Привести примеры реальных загрузочных логов.
+Include examples from actual boot logs.
 
-Не сообщать об успешном прохождении тестов, если они фактически не выполнялись.
+Report a test as passing only after running it.
 
 ---
 
-## 20. Правила работы AI Agent
+## 20. AI agent workflow
 
-Работать строго в рамках текущего этапа Roadmap.
+Stay strictly within the current roadmap stage.
 
-Обязательные правила:
+Follow these rules.
 
-- Сначала изучить существующий проект.
-- Не переписывать уже реализованные компоненты.
-- Не дублировать функциональность.
-- Не создавать ненужные абстракции.
-- Не менять архитектуру без согласования.
-- Не переходить к следующим этапам Roadmap.
-- Все изменения должны быть обоснованы.
-- После каждого логического этапа проверять сборку.
-- Не скрывать ошибки сборки предупреждениями или отключением проверок.
+- Study the existing project first.
+- Preserve existing implementations.
+- Avoid duplicating functionality.
+- Avoid unnecessary abstractions.
+- Obtain approval before changing the architecture.
+- Stay within this roadmap stage.
+- Justify every change.
+- Check the build after each logical step.
+- Never hide build errors by downgrading them to warnings or disabling checks.
 
-Если обнаружена проблема в существующей инфраструктуре, остановиться и сообщить о ней.
+If the existing infrastructure has a problem, stop and report it.
 
-После успешной реализации Multiboot остановиться и дождаться подтверждения пользователя.
+After successfully implementing Multiboot, stop and wait for user confirmation.
 
-Следующий этап Roadmap автоматически не начинать.
+Do not start the next roadmap stage automatically.

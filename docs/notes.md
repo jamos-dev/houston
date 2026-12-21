@@ -1,19 +1,21 @@
-# Практические заметки
+# Practical notes
 
-Все команды выполняются из корня Houston. Описание подсистем и дерево файлов приведены в [архитектуре](architecture.md).
+**English** · [Русский](ru/notes.md)
 
-## Выбор ядра для отладки
+Run all commands from the Houston repository root. See the [architecture](architecture.md) for subsystem descriptions and the source tree.
 
-| Сборка | ELF для GDB | Пример объекта |
+## Choosing the kernel to debug
+
+| Build | ELF for GDB | Example object file |
 |---|---|---|
 | `make iso` | `build/houston.elf` | `build/obj/arch/i386/interrupts/idt.o` |
 | `make iso VMM_TESTS=1` | `build/vmm-tests/houston.elf` | `build/vmm-tests/obj/kernel/tests/vmm_test.o` |
 
-Обе команды заново формируют `build/houston.iso`. Загружай в GDB символы именно того ELF, который вошёл в образ. Для проверки после изменения заголовков или флагов используй `make -B iso` с нужным значением `VMM_TESTS`. Makefile не отслеживает зависимости от заголовков автоматически.
+Both commands recreate `build/houston.iso`. Load symbols in GDB from the exact ELF used to build the image. After changing headers or build flags, force a rebuild with `make -B iso` and the appropriate `VMM_TESTS` setting. The Makefile does not track header dependencies automatically.
 
 ## GDB
 
-В первом терминале выполни `make debug` или `make debug VMM_TESTS=1`. QEMU ждёт подключения на порту 1234 до начала исполнения. Во втором терминале открой соответствующий ELF. Пример для обычной сборки с GDB, поддерживающим i386, приведён ниже.
+In the first terminal, run `make debug` or `make debug VMM_TESTS=1`. QEMU pauses before the first instruction and listens on port 1234. In a second terminal, open the matching ELF. This example uses the standard build and GDB with i386 support.
 
 ```text
 gdb build/houston.elf
@@ -23,11 +25,11 @@ gdb build/houston.elf
 (gdb) info registers
 ```
 
-Для просмотра исходных строк нужны отладочные данные. Текущие флаги Makefile не включают `-g`.
+Viewing source lines requires debug information. The current Makefile flags omit `-g`.
 
-## Снимок экрана QEMU
+## Capturing the QEMU screen
 
-Запусти образ через GRUB с отдельным сокетом монитора. Оставь этот терминал открытым.
+Boot the image through GRUB with a dedicated QEMU monitor socket. Leave this terminal open.
 
 ```bash
 make iso
@@ -35,12 +37,12 @@ qemu-system-i386 -cdrom build/houston.iso -serial stdio -smp 1 -m 64 \
   -monitor unix:build/qemu.sock,server=on,wait=off
 ```
 
-Когда появится нужный экран, во втором терминале выполни команду ниже.
+When the screen you want to capture appears, run the following command in a second terminal.
 
 ```bash
 python3 scripts/qemu_screenshot.py build/qemu.sock build/qemu.ppm
 ```
 
-[Скрипт](../scripts/qemu_screenshot.py) отправляет команду `screendump`. Сообщение скрипта подтверждает отправку команды. Проверь наличие файла отдельно. Закрой окно этого экземпляра QEMU перед очисткой сборки. Сохраняй нужные снимки за пределами `build/` перед `make clean`.
+The [script](../scripts/qemu_screenshot.py) sends the `screendump` command. Its message confirms that the command was sent. Check separately that QEMU created the file. Close this QEMU window before cleaning the build. Save any screenshots you want to keep outside `build/` before running `make clean`.
 
-Для прямой загрузки обычного ELF доступен вариант `qemu-system-i386 -kernel build/houston.elf -serial stdio -smp 1 -m 64`. Этот способ обходит GRUB и не проверяет содержимое ISO.
+To boot the standard ELF directly, run `qemu-system-i386 -kernel build/houston.elf -serial stdio -smp 1 -m 64`. This bypasses GRUB and leaves the ISO contents untested.

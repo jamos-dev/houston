@@ -1,25 +1,29 @@
-# Архитектура Houston
+# Houston architecture
 
-Описание соответствует коду после R4 (`d8eef16`). Дерево включает документацию R5. Исторические задания и отчёты описывают свои этапы. Статус разработки приведён в [дорожной карте](roadmap.md).
+**English** · [Русский](ru/architecture.md)
 
-## 1. Назначение
+This document describes the kernel after F3 (kernel commit `891598d`). Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
-Houston — учебное ядро ОС. Оно развивается небольшими проверяемыми шагами. Приоритеты проекта — понятный код и возможность проследить путь от C-функции до конкретной аппаратной операции. Удобные точки входа для чтения — [entry.asm](../src/arch/i386/boot/entry.asm) и [kernel_main](../src/kernel/core/main.c).
+## 1. Purpose
 
-## 2. Архитектурные ограничения
+Houston is an educational OS kernel developed in small, verifiable steps. The project prioritizes readable code so you can trace a C function down to a specific hardware operation. Start with [entry.asm](../src/arch/i386/boot/entry.asm) and [kernel_main](../src/kernel/core/main.c).
 
-Целевая модель — i386, 32-битный Protected Mode, Ring 0, один процессор и одно активное адресное пространство. При плоской сегментации смещение соответствует линейному адресу. Доступно 4 ГиБ линейных адресов. Объём доступной RAM зависит от карты памяти GRUB.
+## 2. Architectural constraints
 
-Загрузка использует GRUB 2, Multiboot 1 и ELF32. Ядро работает без libc. Код на C реализует алгоритмы и структуры, в том числе аппаратные таблицы i386. Отдельные модули NASM выполняют операции с регистрами, загрузку таблиц, портовый ввод-вывод, вход в обработчики и HLT. Используется классический двухуровневый Paging без PAE со страницами по 4096 байт.
+Houston targets i386 in 32-bit protected mode at Ring 0 with one CPU and one active address space. With flat segmentation, a segment offset equals the linear address. The linear address space spans 4 GiB. The GRUB memory map determines how much RAM is available.
 
-## 3. Дерево и назначение каталогов
+The kernel boots via GRUB 2, Multiboot 1 and ELF32 and runs without libc. C implements algorithms and data structures, including i386 hardware tables. Separate NASM modules handle register operations, table loading, port I/O, interrupt entry and HLT. The kernel uses two-level paging without PAE and 4096-byte pages.
+
+## 3. Repository layout
 
 ```text
 houston/
 ├── .gitignore
 ├── AGENTS.md
+├── LICENSE
 ├── Makefile
 ├── README.md
+├── README.ru.md
 ├── boot/
 │   └── grub.cfg
 ├── docs/
@@ -29,6 +33,14 @@ houston/
 │   │   └── source_reorganization.md
 │   ├── notes.md
 │   ├── roadmap.md
+│   ├── ru/
+│   │   ├── architecture.md
+│   │   ├── notes.md
+│   │   ├── roadmap.md
+│   │   └── specs/
+│   │       ├── multiboot1.md
+│   │       ├── paging.md
+│   │       └── pmm.md
 │   └── specs/
 │       ├── multiboot1.md
 │       ├── paging.md
@@ -105,46 +117,46 @@ houston/
         └── string.c
 ```
 
-| Каталог | Назначение |
+| Directory | Purpose |
 |---|---|
-| `boot/` | Конфигурация GRUB для загрузочного ISO |
-| `docs/` | Архитектура, план, заметки, спецификации в `specs/` и материалы прошлых этапов в `history/` |
-| `include/` | Интерфейсы модулей ядра |
-| `linker/` | Сценарий размещения секций ELF и символы границ памяти |
-| `scripts/` | Вспомогательные инструменты разработчика |
-| `src/` | Код ядра на C и NASM |
-| `build/` | Генерируемые объекты, ELF и ISO. Исключён из Git |
+| `boot/` | GRUB configuration for the bootable ISO |
+| `docs/` | Architecture, roadmap, notes, specifications in `specs/` and historical documents in `history/` |
+| `include/` | Kernel module interfaces |
+| `linker/` | Linker script for ELF section placement and memory boundary symbols |
+| `scripts/` | Developer tools |
+| `src/` | Kernel source in C and NASM |
+| `build/` | Generated objects, ELF files and ISO images. Excluded from Git |
 
-Внутри `src/arch/i386/` начальный код находится в `boot/`, GDT, остановка CPU и портовый ввод-вывод в `cpu/`, IDT, исключения, диагностика и PIC в `interrupts/`. Каталог `memory/` содержит аппаратную реализацию Paging, а `timer/` — PIT.
+Within `src/arch/i386/`, `boot/` contains startup code, `cpu/` handles the GDT, CPU halt and port I/O, and `interrupts/` covers the IDT, exceptions, diagnostics and PIC. The `memory/` directory implements hardware paging and `timer/` contains the PIT driver.
 
-В `src/kernel/` находятся последовательность запуска (`core/`), обработка данных Multiboot (`boot/`), форматирование сообщений `printk()` (`console/`), PMM и VMM (`memory/`) и интеграционные тесты (`tests/`). Текстовый вывод использует драйвер VGA из `src/drivers/video/`. В `src/lib/` реализованы собственные операции над строками и памятью.
+The `src/kernel/` directory contains the startup sequence (`core/`), Multiboot data handling (`boot/`), `printk()` message formatting (`console/`), PMM and VMM (`memory/`) and integration tests (`tests/`). Text output uses the VGA driver in `src/drivers/video/`. The kernel implements its own string and memory operations in `src/lib/`.
 
-У проектных заголовков один корень поиска `-Iinclude`. Например, `src/arch/i386/memory/paging.c` подключает `"arch/i386/paging.h"`. Архитектурные интерфейсы собраны в плоском каталоге `include/arch/i386/`. Для ядра и драйверов заголовки сгруппированы по подсистемам. Стандартные заголовки компилятора, например `<stdint.h>`, подключаются отдельно.
+All project headers share one search root, `-Iinclude`. For example, `src/arch/i386/memory/paging.c` includes `"arch/i386/paging.h"`. Architecture interfaces share the flat `include/arch/i386/` directory. Kernel and driver headers are grouped by subsystem. Compiler headers such as `<stdint.h>` are included separately.
 
-## 4. Загрузка и порядок инициализации
+## 4. Boot and initialization order
 
-1. [GRUB](../boot/grub.cfg) загружает `/boot/houston.elf` с ISO. [Сценарий линковки](../linker/i386.ld) задаёт `ENTRY(entry)`, располагает заголовок Multiboot перед кодом и определяет границы образа. GRUB передаёт управление в Protected Mode с выключенным Paging.
-2. В `entry.asm` код устанавливает ESP в `_boot_stack_pointer`. Линкер определяет вершину на 16 КиБ выше выровненного конца образа. NASM помещает в стек сначала EBX (физический адрес Multiboot Information, MBI), затем EAX (магическое значение загрузчика) и вызывает `kernel_main(magic, mbi)`.
-3. `vga_clear()` очищает экран, `printk()` выводит приветствие. Затем выполняются `gdt_init()` и `idt_init()`.
-4. Ядро вызывает `pic_init()`, `idt_register_pic()` и `pit_init()` именно в таком порядке. Маскируемые аппаратные прерывания остаются выключенными.
-5. `multiboot_init()` проверяет данные загрузки. Затем ядро вызывает `multiboot_print_info()`, `multiboot_print_mmap()` и `multiboot_print_modules()`. Эти обращения к физическим адресам выполняются до включения Paging.
-6. `pmm_init()` разбирает карту памяти и резервирует занятые диапазоны. `paging_init()` получает у PMM кадры каталога и первой таблицы, готовит оба начальных отображения, включает Paging и проверяет рекурсивный доступ.
-7. Только в сборке `VMM_TESTS=1` выполняется `vmm_run_tests()`. В обеих конфигурациях `cpu_halt()` переводит CPU в цикл HLT. При ошибке инициализации Multiboot, PMM или Paging ядро выводит диагностику и останавливается раньше.
+1. [GRUB](../boot/grub.cfg) loads `/boot/houston.elf` from the ISO. The [linker script](../linker/i386.ld) sets `ENTRY(entry)`, places the Multiboot header before the code and defines the image boundaries. GRUB transfers control in protected mode with paging disabled.
+2. In `entry.asm`, the entry code sets ESP to `_boot_stack_pointer`. The linker places the stack top 16 KiB above the aligned end of the image. The assembly code pushes EBX (physical address of the Multiboot Information structure, MBI), then EAX (bootloader magic), and calls `kernel_main(magic, mbi)`.
+3. `vga_clear()` clears the screen and `printk()` prints a greeting. Next come `gdt_init()` and `idt_init()`.
+4. The kernel calls `pic_init()`, `idt_register_pic()` and `pit_init()` in that order. Maskable hardware interrupts remain disabled.
+5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
+6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
+7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. In both builds, `cpu_halt()` puts the CPU in a HLT loop. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
-## 5. Физическая память и PMM
+## 5. Physical memory and the PMM
 
-[PMM](../src/kernel/memory/pmm.c) управляет физическими кадрами по 4096 байт. [Парсер](../src/kernel/memory/multiboot_memory.c) читает записи переменной длины из карты Multiboot, проверяет их границы, ограничивает диапазоны пределом 4 ГиБ и разделяет доступную RAM и зарезервированные области. Для вычисления исключающей верхней границы используются 64-битные значения.
+The [physical memory manager](../src/kernel/memory/pmm.c) manages 4096-byte frames. The [parser](../src/kernel/memory/multiboot_memory.c) reads variable-length Multiboot memory map entries, validates their boundaries, clips ranges at 4 GiB and separates usable RAM from reserved regions. It uses 64-bit values to compute exclusive upper bounds.
 
-Две статические битовые карты охватывают 1 048 576 возможных кадров. Каждая занимает 128 КиБ.
+Two static bitmaps cover 1,048,576 possible frames. Each occupies 128 KiB.
 
-- `pmm_usage_bitmap` отмечает кадры, выданные через PMM.
-- `pmm_reservation_bitmap` отмечает недоступные и зарезервированные кадры. Для выделения оба бита кадра должны быть нулевыми.
+- `pmm_usage_bitmap` marks frames allocated through the PMM.
+- `pmm_reservation_bitmap` marks unavailable and reserved frames. Both bits must be clear for a frame to be eligible for allocation.
 
-Вначале все кадры зарезервированы. PMM снимает резервирование только с целых страниц, полностью попадающих в доступные диапазоны. Затем повторно закрывает все страницы, хотя бы частично пересекающиеся с недоступными диапазонами. Резервирование имеет приоритет при перекрытии записей карты. Пробелы в карте остаются закрыты.
+All frames start reserved. The PMM clears reservations only for whole pages inside usable ranges. It then reserves every page that overlaps an unavailable range, even partially. Reservations take precedence where map entries overlap. Gaps remain reserved.
 
-Дополнительно резервируются первый МиБ, образ ядра от `_kernel_start` до `_kernel_end`, стек от `_kernel_end` до `_boot_stack_pointer`, обе битовые карты, MBI и буфер карты памяти. При наличии соответствующих полей учитываются командная строка, имя загрузчика, массив описателей модулей и сами модули. Адреса границ определяются при линковке.
+The PMM also reserves the first MiB, the kernel image from `_kernel_start` to `_kernel_end`, the stack from `_kernel_end` to `_boot_stack_pointer`, both bitmaps, the MBI and the memory map buffer. When the relevant fields are present, it covers the command line, bootloader name, module descriptor array and modules themselves. The linker defines the image and stack boundaries.
 
-[Интерфейс PMM](../include/kernel/memory/pmm.h)
+[PMM interface](../include/kernel/memory/pmm.h)
 
 ```c
 bool pmm_init(uint32_t multiboot_magic, uint32_t mbi_phys_addr);
@@ -156,45 +168,45 @@ uint32_t pmm_get_used_frames(void);
 uint32_t pmm_get_free_frames(void);
 ```
 
-Выделение возвращает физический адрес первого свободного кадра или `PMM_INVALID_FRAME` при исчерпании. Освобождение отклоняет невыровненный адрес, невыделенный или зарезервированный кадр. PMM не отслеживает виртуальные отображения.
+Allocation returns the physical address of the first free frame or `PMM_INVALID_FRAME` on exhaustion. The PMM rejects attempts to free an unaligned address, an unallocated frame or a reserved frame. It does not track virtual mappings.
 
-`total` — ёмкость битовой карты. `used` считает объединение выделенных и зарезервированных кадров без двойного подсчёта, включая отсутствующую RAM. `free = total - used`. Для оценки расхода операции сравнивают счётчики до и после неё.
+`total` is the bitmap capacity. `used` counts the union of allocated and reserved frames, including addresses with no RAM, without counting overlaps twice. `free = total - used`. Compare the counters before and after an operation to measure its cost.
 
-## 6. Виртуальная память
+## 6. Virtual memory
 
-| Включительный диапазон | Назначение |
+| Inclusive range | Purpose |
 |---|---|
-| `0x00000000–0x003FFFFF` | Identity Mapping первых 4 МиБ, включая нулевую страницу |
-| `0x00400000–0xFFBFFFFF` | Динамические отображения, изначально отсутствуют |
-| `0xFFC00000–0xFFFFFFFF` | Recursive Mapping активных структур Paging |
+| `0x00000000–0x003FFFFF` | Identity mapping of the first 4 MiB, including page zero |
+| `0x00400000–0xFFBFFFFF` | Dynamic mappings, initially absent |
+| `0xFFC00000–0xFFFFFFFF` | Recursive mapping of the active paging structures |
 
-### Как процессор находит страницу
+### How the CPU finds a page
 
-Каталог Page Directory содержит 1024 записи PDE. Обычная присутствующая PDE указывает на физический кадр таблицы Page Table с 1024 записями PTE. Одна таблица обслуживает 4 МиБ линейных адресов. Записи занимают по 4 байта и содержат адрес выровненного кадра и флаги.
+The page directory contains 1024 page directory entries (PDEs). An ordinary present PDE points to the physical frame of a page table with 1024 page table entries (PTEs). Each table covers 4 MiB of linear addresses. Each 4-byte entry holds an aligned frame address and flags.
 
-| Биты адреса | Роль |
+| Address bits | Role |
 |---|---|
-| 31–22 | Индекс PDE |
-| 21–12 | Индекс PTE |
-| 11–0 | Смещение в кадре |
+| 31–22 | PDE index |
+| 21–12 | PTE index |
+| 11–0 | Offset within the frame |
 
-При отсутствии готовой трансляции в TLB процессор начинает обход с физической базы каталога в CR3. Он проверяет присутствие и права доступа на обоих уровнях и прибавляет смещение к базе кадра данных. Процессор может устанавливать биты Accessed и Dirty. При отсутствии страницы или нарушении прав возникает исключение Page Fault.
+On a translation lookaside buffer (TLB) miss, the CPU starts the page walk at the physical directory base in CR3. It checks presence and access rights at both levels and adds the offset to the data frame base. The CPU may set the Accessed and Dirty bits. A missing page or protection violation raises a page fault.
 
-### Начальные отображения
+### Initial mappings
 
-[Paging](../src/arch/i386/memory/paging.c) обнуляет каталог и первую таблицу до включения трансляции. PDE[0] указывает на первую таблицу. Её 1024 записи отображают каждый адрес первых 4 МиБ на равный физический адрес с правами supervisor и записи. Это сохраняет доступ к коду, стеку и видеопамяти при включении Paging. Такое отображение само по себе не делает все эти кадры доступными для выделения.
+The [paging code](../src/arch/i386/memory/paging.c) clears the directory and first table before enabling translation. PDE[0] points to the first table. Its 1024 entries map the first 4 MiB to identical physical addresses with supervisor-only, writable access. This keeps the code, stack and video memory accessible when paging starts. The mapping alone does not make all these frames available for allocation.
 
-Перед включением проверяется, что стек и начальные структуры укладываются в первые 4 МиБ. Физические адреса каталога и таблицы зависят от выделения PMM. PDE[1023] указывает на сам каталог. [NASM](../src/arch/i386/memory/paging_cpu.asm) загружает CR3 и устанавливает CR0.PG. В штатной конфигурации CR0.WP остаётся равным 0. Поэтому сброшенный WRITABLE в PTE не защищает страницу от записи кода Ring 0.
+Before enabling paging, the kernel checks that the stack and initial paging structures fit within the first 4 MiB. The physical addresses of the directory and table depend on PMM allocation. PDE[1023] points back to the directory. The [NASM routine](../src/arch/i386/memory/paging_cpu.asm) loads CR3 and sets CR0.PG. In the standard configuration CR0.WP remains 0, so clearing WRITABLE in a PTE does not prevent Ring 0 code from writing to the page.
 
-### Рекурсивный доступ и TLB
+### Recursive access and the TLB
 
-При индексе каталога 1023 процессор использует тот же каталог как таблицу второго уровня. Виртуальный адрес таблицы с индексом `i` равен `0xFFC00000 + i * 4096`, если соответствующая PDE присутствует. При `i = 1023` получается адрес самого каталога `0xFFFFF000`. Например, таблица 1 доступна по `0xFFC01000` только пока она существует.
+With directory index 1023, the CPU uses the directory itself as the second-level table. Table `i` has virtual address `0xFFC00000 + i * 4096` when its PDE is present. For `i = 1023`, this gives the directory address `0xFFFFF000`. For example, table 1 is accessible at `0xFFC01000` only while it exists.
 
-После включения Paging обращаться к динамическим таблицам можно через рекурсивную область, даже если их кадры лежат выше 4 МиБ. Изменение PDE или PTE само по себе не исключает использования старой трансляции. `paging_flush_tlb()` перезагружает текущий CR3 для сброса кешированных трансляций в используемой модели.
+After paging starts, the recursive region provides access to dynamic tables even if their frames lie above 4 MiB. Editing a PDE or PTE can leave a stale translation in use. `paging_flush_tlb()` reloads the current CR3 to invalidate cached translations in this configuration.
 
-## 7. Интерфейсы и владение кадрами
+## 7. Interfaces and frame ownership
 
-[Paging](../include/arch/i386/paging.h) управляет аппаратными таблицами. Основные объявления и сигнатуры встроенных функций приведены без тел.
+The [paging layer](../include/arch/i386/paging.h) manages hardware tables. The main declarations and inline function signatures appear below without function bodies.
 
 ```c
 void paging_init(void);
@@ -207,11 +219,11 @@ extern uint32_t paging_read_cr2(void);
 extern void paging_flush_tlb(void);
 ```
 
-Для индексов 1–1022 `paging_create_table()` принимает только нулевую PDE. Paging выделяет кадр, устанавливает PDE, сбрасывает TLB, обнуляет таблицу через рекурсивное отображение и снова сбрасывает TLB. До завершения операции соответствующий диапазон использовать нельзя.
+For indices 1–1022, `paging_create_table()` requires a zero PDE. The paging layer allocates a frame, sets the PDE, flushes the TLB, clears the table through the recursive mapping and flushes the TLB again. The corresponding range must remain unused until the operation completes.
 
-`paging_release_empty_table()` проверяет все 1024 PTE. Любая ненулевая запись, даже без PRESENT, препятствует освобождению. Для пустой таблицы Paging сохраняет адрес кадра, обнуляет PDE, сбрасывает TLB и возвращает кадр PMM. При отказе PMM восстанавливает PDE и повторяет сброс. После успешного удаления старый указатель на таблицу недействителен.
+`paging_release_empty_table()` checks all 1024 PTEs. Any nonzero entry prevents release, even with PRESENT clear. For an empty table, the paging layer saves the frame address, clears the PDE, flushes the TLB and returns the frame to the PMM. If the PMM refuses, the paging layer restores the PDE and flushes again. After successful removal, the old table pointer is invalid.
 
-[Интерфейс VMM](../include/kernel/memory/vmm.h)
+[VMM interface](../include/kernel/memory/vmm.h)
 
 ```c
 bool vmm_translate(uint32_t virt, uint32_t *phys);
@@ -219,62 +231,82 @@ bool vmm_map_page(uint32_t virt, uint32_t phys, uint32_t flags);
 bool vmm_unmap_page(uint32_t virt);
 ```
 
-[VMM](../src/kernel/memory/vmm.c) использует активные таблицы i386. `vmm_translate()` проверяет присутствие, учитывает смещение и оставляет выходной параметр без изменений при отказе. Эта проверка не определяет права записи.
+The [VMM](../src/kernel/memory/vmm.c) uses the active i386 tables. `vmm_translate()` checks presence, includes the offset and leaves the output parameter unchanged on failure. It does not check write permission.
 
-Создание и удаление отображений ограничены выровненными страницами динамической области. `vmm_map_page()` принимает выровненный физический адрес и флаги 0 или `PAGING_WRITABLE`. При необходимости она создаёт таблицу и заполняет только нулевую PTE. `vmm_unmap_page()` полностью обнуляет присутствующую PTE. Обе операции при успехе сбрасывают TLB.
+Mapping and unmapping require page-aligned addresses in the dynamic region. `vmm_map_page()` accepts an aligned physical address and flags of 0 or `PAGING_WRITABLE`. It creates a table if necessary and fills only a zero PTE. `vmm_unmap_page()` clears the entire present PTE. Both operations flush the TLB on success.
 
-**Кто освобождает память.** Кадры таблиц принадлежат Paging. Кадр данных остаётся у вызывающего кода. Один кадр может иметь несколько виртуальных адресов. Удаление одного отображения сохраняет кадр данных и саму таблицу. Пустая таблица освобождается явно. Вызывающий код возвращает кадр данных PMM только после прекращения его использования и удаления всех используемых динамических отображений. VMM не ведёт счётчик ссылок.
+**Who frees the memory?** The paging layer owns page table frames. The caller retains ownership of the data frame. One frame can have multiple virtual addresses. Removing a mapping leaves both the data frame and the table allocated. Releasing an empty table requires an explicit call. The caller returns a data frame to the PMM only after all use has stopped and all dynamic mappings of that frame have been removed. The VMM does not count references.
 
-Например, для новой страницы в отсутствующей таблице выделение данных расходует один кадр, создание отображения — ещё один под таблицу. После unmap заняты оба. Явное освобождение таблицы и возврат данных в PMM по очереди восстанавливают оба кадра.
+For example, allocating data for a new page takes one frame. If its table is absent, mapping the page takes another frame for the table. Both remain allocated after unmapping. Explicitly releasing the table and returning the data to the PMM recover one frame each.
 
-## 8. Исключения и аппаратные прерывания
+## 8. Exceptions and hardware interrupts
 
-GDT задаёт плоские сегменты кода (селектор `0x08`) и данных (`0x10`) Ring 0. `gdt_load()` загружает GDTR, обновляет сегментные регистры и выполняет дальний переход для обновления CS. IDT связывает номера векторов с точками входа. `idt_load()` загружает IDTR.
+The GDT defines flat Ring 0 code (selector `0x08`) and data (`0x10`) segments. `gdt_load()` loads GDTR, updates the segment registers and performs a far jump to reload CS. The IDT associates vectors with entry points. `idt_load()` loads IDTR.
 
-[Входы исключений](../src/arch/i386/interrupts/idt_entry.asm) обслуживают деление на ноль или переполнение частного (#DE, 0), недопустимую инструкцию (#UD, 6), общую защиту (#GP, 13) и страничную ошибку (#PF, 14). При исключении без смены уровня привилегий CPU сохраняет EFLAGS, CS и EIP. Для #GP и #PF он также помещает код ошибки в стек. Для #DE и #UD NASM добавляет нулевую замену. Затем stub сохраняет номер вектора и общие регистры.
+The [exception entry points](../src/arch/i386/interrupts/idt_entry.asm) handle division by zero or quotient overflow (#DE, 0), invalid opcode (#UD, 6), general protection (#GP, 13) and page fault (#PF, 14). When the privilege level stays the same, the CPU pushes EFLAGS, CS and EIP. For #GP and #PF it also pushes an error code. For #DE and #UD the assembly stub pushes zero in its place. The stub then saves the vector number and general-purpose registers.
 
-[struct interrupt_frame](../include/arch/i386/idt.h) описывает эти 52 байта от младшего адреса стека. Сначала идут EDI, ESI, EBP, исходный ESP перед PUSHAD, EBX, EDX, ECX, EAX, затем вектор, код ошибки, EIP, CS и EFLAGS. Этот формат относится к пути исключений в Ring 0.
+[struct interrupt_frame](../include/arch/i386/idt.h) describes these 52 bytes starting at the lowest stack address. The fields are EDI, ESI, EBP, the original ESP before PUSHAD, EBX, EDX, ECX, EAX, vector, error code, EIP, CS and EFLAGS. Exceptions and hardware IRQs share this frame format in Ring 0 without a privilege change.
 
-[Диспетчер на C](../src/arch/i386/interrupts/idt.c) выводит диагностику и останавливает ядро. Для #DE, #UD и #GP вызывается `debug_print_interrupt_frame()`. При #PF процессор записывает линейный адрес в CR2. Обработчик читает его через NASM, выводит адрес, EIP, CS, EFLAGS и код ошибки. По младшим битам кода различаются отсутствие страницы и нарушение защиты, чтение и запись, supervisor и user. Автоматического восстановления страницы нет.
+The [C exception dispatcher](../src/arch/i386/interrupts/idt.c) prints diagnostics and halts the kernel. For #DE, #UD and #GP it calls `debug_print_interrupt_frame()`. On #PF the CPU records the faulting linear address in CR2. The handler reads it through NASM and prints the address, EIP, CS, EFLAGS and error code. The low bits distinguish a missing page from a protection violation, a read from a write and supervisor access from user access. The handler does not recover the page automatically.
 
-**Аппаратные IRQ.** В штатной конфигурации сохраняется **IF=0**. Это блокирует маскируемые IRQ, но не синхронные исключения CPU. Код PIC предназначен для маршрутизации IRQ0–15 на векторы 32–47. Код PIT рассчитан на 100 Гц. Обработчик IRQ0 должен увеличивать счётчик тиков. Фактическое поступление тиков и работа IRQ не подтверждены.
+### Port I/O and IRQ handling
 
-Открытые проблемы, вынесенные в отдельные задачи:
+[Port I/O](../src/arch/i386/cpu/io.asm) uses NASM. F1 corrected how `outb()` reads its second argument. Under i386 cdecl each of these arguments occupies a four-byte slot. On entry, the routine reads the port from `[ESP+4]` and the data byte from `[ESP+8]`.
 
-- F1. `outb()` читает второй аргумент по смещению ESP+6 при передаче через четырёхбайтовые позиции стека, где второй аргумент начинается с ESP+8.
-- F2. Общий вход в [irq_stubs.asm](../src/arch/i386/interrupts/irq_stubs.asm) требует исправления сохранения и восстановления состояния. Возможна двойная отправка EOI из обработчика таймера и общего stub.
-- F3. После исправлений нужна отдельная проверка PIC и PIT. Сообщения инициализации и успешные тесты памяти не подтверждают работу аппаратных прерываний.
+The [IRQ stubs](../src/arch/i386/interrupts/irq_stubs.asm) push a zero error code and the vector. The common entry point `pic_stub_common` completes the 52-byte frame with `PUSHAD`, clears DF with `CLD` and saves the frame address in EBX. The stack is 16-byte aligned before `CALL`. The only argument to `pic_handler()` is a frame pointer. On return from C, the common stub restores ESP from EBX, executes `POPAD` and discards the vector and error code. `IRET` restores EIP, CS and EFLAGS, including IF and DF.
 
-## 9. Система сборки
+### PIC and PIT
 
-[Makefile](../Makefile) использует GNU Make, i686-elf-gcc, NASM и i686-elf-ld. Явные списки `ASM_SRCS` и `C_SRCS` задают состав и порядок объектов. Для обоих языков сохраняется путь исходника относительно `src/` с заменой расширения на `.o`. Команда `mkdir -p $(@D)` создаёт каталог конкретного объекта перед компиляцией.
+The [master PIC](../src/arch/i386/interrupts/pic.c) handles IRQ0–7 on vectors 32–39 and the slave PIC handles IRQ8–15 on vectors 40–47. The cascade uses IRQ2. In ICW3, the master uses `0x04` as a line mask and the slave uses `0x02` as the line number. Automatic EOI is disabled.
 
-| Команда | Объекты | ELF |
+The dispatcher `pic_handler()` validates `frame->vector` and computes the IRQ number. For a normal IRQ it calls the registered handler if present, then calls `pic_send_eoi()` even if there was no handler. For IRQ0–7 the master receives the end-of-interrupt command (EOI). For IRQ8–15 the slave receives it first, then the master.
+
+Only for IRQ7 and IRQ15 does the dispatcher first check bit 7 of the corresponding controller's in-service register (ISR). If clear, it skips the device handler. A spurious IRQ7 needs no EOI. For a spurious IRQ15 only the master receives an EOI to finish servicing cascade line IRQ2.
+
+The [PIT](../src/arch/i386/timer/pit.c) uses channel 0 in mode 3. For a target of 100 Hz, divisor 11931 gives a calculated frequency of about 100.006873 Hz. On each IRQ0, `timer_handler()` increments `static volatile uint32_t tick_count`. The PIC dispatcher acknowledges the IRQ.
+
+### Test results and coverage limits
+
+All 10/10 F3 checks passed in QEMU with 64 MiB of RAM and one vCPU. The IRQ0 delivery rate was approximately 100.049446 Hz over 20 seconds measured with the host's monotonic clock.
+
+- Mask control passed for 16/16 lines. The `CLI`/`STI` checks and IRQ0 masking with IF=1 also passed.
+- The kernel handled 1100/1100 hardware IRQ0 events. Exactly 1100 master PIC EOIs accompanied 1100 handler calls. The CPU woke from `HLT` in 100/100 cycles.
+- The VMM regression suite passed 8/8 tests, 256/256 repeated lifecycles and 64/64 page table operations. No physical frames leaked and no unexpected exceptions occurred.
+
+The tests did not exercise hardware delivery of IRQ1–IRQ15, including the slave PIC lines, or reproduce actual spurious IRQ7 and IRQ15 events. F2.1 exercised the corresponding branches with software `INT` instructions and used GDB to simulate a set ISR bit for normal IRQ7 and IRQ15.
+
+The standard configuration keeps **IF=0** even though the master and slave masks are `0x00/0x00` after initialization. Before enabling IF permanently, decide which lines to allow. The kernel does not implement SMP or nested hardware interrupts. Kernel heap work can proceed with IF=0 under these constraints.
+
+## 9. Build system
+
+The [Makefile](../Makefile) uses GNU Make, i686-elf-gcc, NASM and i686-elf-ld. Explicit lists `ASM_SRCS` and `C_SRCS` determine the objects and their order. For both languages, object paths retain the source path relative to `src/` with the extension replaced by `.o`. The command `mkdir -p $(@D)` creates each object's directory before compilation.
+
+| Command | Objects | ELF |
 |---|---|---|
 | `make iso` | `build/obj/` | `build/houston.elf` |
 | `make iso VMM_TESTS=1` | `build/vmm-tests/obj/` | `build/vmm-tests/houston.elf` |
 
-Цель `iso` копирует выбранный ELF и конфигурацию GRUB в дерево образа и вызывает `grub-mkrescue`. Общий файл `build/houston.iso` соответствует последней выполненной сборке ISO. Конфигурации переключаются без очистки. `make clean` удаляет весь `build/`.
+The `iso` target copies the selected ELF and GRUB configuration into the image tree and runs `grub-mkrescue`. The shared file `build/houston.iso` holds the most recent ISO build. Switching configurations requires no cleanup. `make clean` removes the entire `build/` directory.
 
-## 10. Интеграционные тесты VMM
+## 10. VMM integration tests
 
-Только при `VMM_TESTS=1` Make добавляет тестовый исходник и определяет макрос для вызова [vmm_run_tests()](../src/kernel/tests/vmm_test.c) после успешной проверки Recursive Mapping. Обычный ELF не включает тестовый модуль.
+Only with `VMM_TESTS=1` does Make include the test source and define the macro that enables the call to [vmm_run_tests()](../src/kernel/tests/vmm_test.c) after recursive mapping verification succeeds. The standard ELF omits the test module.
 
-| № | Сценарий | Что проверяется |
+| No. | Scenario | What the test checks |
 |---|---|---|
-| 1 | Полный цикл | Выделение, отображение, трансляция, чтение и запись, удаление и возврат обоих кадров |
-| 2 | 16 страниц | Независимость данных в одной таблице и отказ освободить непустую таблицу |
-| 3 | Граница таблиц | Четыре страницы вокруг 8 МиБ и сохранение второй таблицы после удаления первой |
-| 4 | Разреженные адреса | Восемь таблиц вплоть до страницы `0xFFBFF000` и изменённый порядок освобождения |
-| 5 | Общий кадр | Три отображения и сохранение данных при их последовательном удалении |
-| 6 | Повторное использование | 256 полных циклов с адресом `0x00400000` |
-| 7 | Разные таблицы | 64 последовательных цикла с индексами 1–64 |
-| 8 | Целостность | Исходные адреса структур, защищённые PDE, отсутствие динамических таблиц и восстановление PMM |
+| 1 | Full lifecycle | Allocation, mapping, translation, reads and writes, unmapping and return of both frames |
+| 2 | 16 pages | Independent data within one table and refusal to release a nonempty table |
+| 3 | Table boundary | Four pages around 8 MiB and preservation of the second table after removing the first |
+| 4 | Sparse addresses | Eight tables up to page `0xFFBFF000` and a different release order |
+| 5 | Shared frame | Three mappings and data preservation as mappings are removed one by one |
+| 6 | Reuse | 256 full cycles at `0x00400000` |
+| 7 | Different tables | 64 consecutive cycles with indices 1–64 |
+| 8 | Integrity | Original structure addresses, protected PDEs, absence of dynamic tables and restoration of PMM counters |
 
-Перед каждым тестом сохраняются оба счётчика PMM. После успеха проверяется их восстановление, в циклах также после каждой итерации. Данные читаются и записываются через виртуальные адреса с `volatile`. При сравнении защищённых PDE учитываются аппаратные биты A/D. Первая ошибка завершает проверку с `FAIL`. Критерии успеха — 8/8 и нулевой расход кадров по итогам набора.
+Each test saves both PMM counters before starting and checks that they return to their original values on success. Loops also check after each iteration. Reads and writes use `volatile` accesses through virtual addresses. Protected PDE comparisons account for hardware A/D bits. The first error stops the suite with `FAIL`. Success requires 8/8 tests and zero net frame consumption.
 
-Команды запуска приведены в [README](../README.md). На этапе 7.7 набор прошёл в QEMU с одним CPU и 32, 64 и 128 МиБ RAM. На R4 обе конфигурации проверялись с 64 МиБ. Это результаты принятых этапов.
+See the [README](../README.md) for run commands. At stage 7.7 the suite passed in QEMU with one CPU and 32, 64 and 128 MiB of RAM. R4 covered both builds with 64 MiB. These results come from previously accepted stages.
 
-## 11. Текущие ограничения
+## 11. Current limitations
 
-В ядре нет Kernel Heap, потоков ядра, планировщика, пользовательского режима, системных вызовов, отдельных адресных пространств процессов, Demand Paging, SMP, VFS, собственного загрузчика ELF и userspace. Загрузку ELF самого ядра выполняет GRUB.
+The kernel has no kernel heap, kernel threads, scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.

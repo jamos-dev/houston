@@ -1,834 +1,841 @@
-# Roadmap — учебное ядро ОС i386
+# Roadmap for the Houston i386 teaching kernel
 
-> **Цель:** постепенно разработать простое, понятное учебное ядро ОС, изучая архитектуру x86, загрузку, память, прерывания, драйверы и базовые системные механизмы.
+**English** · [Русский](ru/roadmap.md)
+
+> **Goal** — Build a small, readable kernel in stages while studying x86 architecture, booting, memory, interrupts, drivers and core OS mechanisms.
 >
-> **Текущий статус.** Базовый VMM и его интеграционные тесты приняты. Структурный рефакторинг R1–R6 завершён. Следующий этап — F1. Переход к следующей задаче или подзадаче требует явного подтверждения пользователя.
+> **Current status.** The basic VMM and its integration tests have been accepted. Structural refactoring R1–R6 is complete. Interrupt testing covers the current project requirements. The kernel heap comes next. Each new task or subtask requires explicit user approval.
 
-## Принятые результаты и текущая последовательность
+## Accepted results and current sequence
 
-Номера исходных разделов и контрольных точек сохранены. Обозначения этапов в отдельных заданиях могут отличаться. Сводка отражает принятую реализацию, а флажки ниже относятся к отдельным пунктам исходного плана. Описание работающего ядра см. в [архитектуре](architecture.md).
+The original section and milestone numbers are preserved. Individual assignments may use different stage numbers. The summary describes accepted work. The checkboxes below track individual items in the original plan. See the [architecture](architecture.md) for the running kernel.
 
-| Принятый результат | Раздел исходного плана |
+| Accepted result | Original plan section |
 |---|---|
-| Первоначальная загрузка ELF через GRUB, стек, вход в C и текстовый вывод | 2–3 |
-| GDT, IDT и диагностика исключений DE, UD, GP и PF | 4–5 |
-| Multiboot 1 и карта физических диапазонов | 8 |
-| PMM с выделением, резервированием и освобождением кадров | 9 |
-| Paging, рекурсивное отображение, VMM и явное освобождение пустых таблиц | 10 |
-| Этап 7.7. Восемь интеграционных тестов VMM на 32, 64 и 128 МиБ | Проверка подсистем разделов 9–10 |
+| Initial ELF boot through GRUB, stack setup, C entry and text output | 2–3 |
+| GDT, IDT and diagnostics for DE, UD, GP and PF | 4–5 |
+| Multiboot 1 and physical memory map | 8 |
+| PMM frame allocation, reservation and release | 9 |
+| Paging, recursive mapping, VMM and explicit release of empty tables | 10 |
+| Stage 7.7. Eight VMM integration tests with 32, 64 and 128 MiB | Verification of subsystems in sections 9–10 |
 
-Наличие кода PIC и PIT не закрывает проверку аппаратных IRQ из разделов 6–7. Штатная конфигурация сохраняет IF=0.
+QEMU tests verified hardware delivery of IRQ0 and mask control for all 16 PIC lines. The standard configuration keeps IF=0.
 
-### Структурный рефакторинг
+### Structural refactoring
 
-| Этап | Задача | Состояние |
+| Stage | Task | Status |
 |---|---|---|
-| R1 | Упорядочивание корня проекта | Завершён |
-| R2 | Реорганизация CPU и Paging | Завершён |
-| R3 | Реорганизация прерываний и диагностики | Завершён |
-| R4 | Унификация путей сборки | Завершён |
-| R5 | Организация и актуализация документации | Завершён |
-| R6 | Регрессионное тестирование на 32, 64 и 128 МиБ | Завершён |
+| R1 | Organize the project root | Complete |
+| R2 | Reorganize CPU and paging code | Complete |
+| R3 | Reorganize interrupts and diagnostics | Complete |
+| R4 | Standardize build paths | Complete |
+| R5 | Organize and update documentation | Complete |
+| R6 | Run regression tests with 32, 64 and 128 MiB | Complete |
 
-Итоги R6 на 32, 64 и 128 МиБ RAM — 24/24 интеграционных теста VMM, 768/768 повторных жизненных циклов и 192/192 операции с таблицами страниц. Утечки физических кадров — 0. Новых функциональных регрессий обнаружено — 0.
+R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768/768 repeated lifecycles and 192/192 page table operations. Physical frame leaks — 0. New functional regressions — 0.
 
-### После рефакторинга
+### Interrupt subsystem
 
-1. F1 — исправление ABI функции `outb()`.
-2. F2 — исправление общего входа IRQ и проверка отправки EOI.
-3. F3 — проверка PIC и PIT.
-4. Этап 8 по текущим заданиям — Kernel Heap. В исходном плане это раздел 11 и контрольная точка M11.
+| Stage | Task | Status | Commit |
+|---|---|---|---|
+| F1 | Fix the `outb()` ABI | Complete | `25a1100678f903390dc532cbde6711608913a443` |
+| F2 | Fix the common IRQ stub and centralize EOI | Complete | `2aef1e5987b7d7f55f8495360d4f06c620fe9989` |
+| F2.1 | Handle spurious IRQ7 and IRQ15 | Complete | `af944f22370cae55e6cb4b3938681f1b79201b3e` |
+| F3.1 | Fix slave PIC ICW3 | Complete | `891598d51999c39570814c8b60a792dcde295cf1` |
+| F3 | Test PIC and PIT functionality, 10/10 checks | Complete | Tested `891598d` without a separate commit |
 
-Эти задачи запланированы. Каждая требует отдельного согласования перед реализацией.
+### Next stage
+
+The kernel heap is stage 8 in the current assignments, section 11 and milestone M11 in the original plan.
 
 ---
 
-## 0. Принципы и фиксированные ограничения
+## 0. Principles and fixed constraints
 
-### 0.1. Цель проекта
+### 0.1. Project goals
 
-- [x] Создать ядро, которое загружается в QEMU через GRUB.
-- [ ] Постепенно реализовать управление памятью, обработку исключений и прерываний, драйверы, консоль, многозадачность, пользовательский режим и файловую систему.
-- [ ] Изучать каждую подсистему, а не просто принимать сгенерированный код.
-- [ ] Сохранять минимализм и прозрачность кода.
+- [x] Build a kernel that boots through GRUB in QEMU.
+- [ ] Implement memory management, exception and interrupt handling, drivers, a console, multitasking, user mode and a file system in stages.
+- [ ] Study how each subsystem works before accepting generated code.
+- [ ] Keep the code minimal and easy to follow.
 
-### 0.2. Архитектурные ограничения
+### 0.2. Architectural constraints
 
-| Параметр | Зафиксированное решение |
+| Parameter | Decision |
 |---|---|
 | ISA | i386 / 32-bit x86 |
-| Режим | Protected Mode |
-| Язык | GNU C99 |
-| ASM | NASM, отдельные `.asm` файлы |
-| Загрузчик | GRUB 2 |
-| Протокол загрузки | Multiboot 1 |
-| Формат ядра | ELF |
+| CPU mode | Protected Mode |
+| Language | GNU C99 |
+| Assembly | NASM in separate `.asm` files |
+| Bootloader | GRUB 2 |
+| Boot protocol | Multiboot 1 |
+| Kernel format | ELF |
 | Cross compiler | i686-elf-gcc |
 | Linker | i686-elf-ld |
-| Эмулятор | QEMU System i386 |
-| Отладчик | GDB |
+| Emulator | QEMU System i386 |
+| Debugger | GDB |
 | Paging | 32-bit, non-PAE |
-| Page size | 4096 байт |
-| Адресное пространство | 32-bit; не использовать адреса выше 4 ГБ |
-| Начальное mapping | Identity mapping |
+| Page size | 4096 bytes |
+| Address space | 32-bit, limited to addresses below 4 GiB |
+| Initial mapping | Identity mapping |
 | Kernel | Freestanding |
-| Стандартная библиотека | Не использовать libc |
-| C++ | Не использовать |
-| SMP | Не планировать в первоначальном проекте |
-| GUI | Не планировать |
-| USB | Не планировать |
-| x86-64/long mode | Не планировать |
+| Standard library | No libc |
+| C++ | Do not use |
+| SMP | Outside the initial project scope |
+| GUI | No plans |
+| USB | No plans |
+| x86-64/long mode | No plans |
 
-**Важно:** адресное пространство в 4 ГБ не означает, что физически установлено 4 ГБ RAM. Использовать карту памяти GRUB, учитывать зарезервированные области и реальные доступные диапазоны.
+**Important.** A 4 GiB address space does not imply 4 GiB of installed RAM. Use the GRUB memory map to identify reserved regions and actual usable ranges.
 
-### 0.3. Разделение C и ASM
+### 0.3. Division of work between C and assembly
 
-ASM-файлы используются для архитектурно-зависимых операций, например:
-- entry point и низкоуровневый старт;
-- загрузка/перезагрузка GDT и IDT;
-- операции с GDTR/IDTR;
-- обработчики входа/выхода из interrupt;
-- операции с управляющими регистрами CR0/CR2/CR3/CR4;
-- включение paging;
-- переключение контекста;
-- переход в Ring 3 и возврат;
-- инструкции управления CPU, IRQ и halt, требующие ASM.
+Use assembly files for architecture-specific operations.
+- Entry point and low-level startup
+- Loading and reloading the GDT and IDT
+- GDTR and IDTR operations
+- Interrupt entry and return
+- Access to control registers CR0/CR2/CR3/CR4
+- Enabling paging
+- Context switching
+- Entering Ring 3 and returning
+- CPU control, IRQ and halt instructions that require assembly
 
-C используется для:
-- логики ядра;
-- алгоритмов;
-- структур данных;
-- управления памятью;
-- обработчиков;
-- драйверов;
-- scheduler;
-- shell;
-- файловой системы.
+Use C for the following tasks.
+- Kernel logic
+- Algorithms
+- Data structures
+- Memory management
+- Handlers
+- Drivers
+- Scheduler
+- Shell
+- File system
 
-Не применять inline ASM без обоснования. Предпочитать вызываемые из C функции ASM с документированным ABI.
+Use inline assembly only with justification. Prefer assembly functions callable from C with a documented ABI.
 
-### 0.4. Правила работы агента
+### 0.4. Agent workflow
 
-- [ ] Агент выполняет **одну задачу за раз**.
-- [ ] До работы описывает цель, принцип, план, файлы и тесты.
-- [ ] Не устанавливает пакеты и не меняет системные настройки без согласования.
-- [ ] Не запускает разрушительные команды и не изменяет файлы вне репозитория без разрешения.
-- [ ] Не реализует будущие подсистемы заранее.
-- [ ] Не переходит к следующей задаче без подтверждения.
-- [ ] Не заявляет о выполненных тестах, если не запускал их.
-- [ ] После задачи даёт отчёт и останавливается.
-- [ ] При существенном архитектурном изменении объясняет варианты и ждёт согласования.
+- [ ] Work on **one task at a time**.
+- [ ] Before starting, describe the goal, underlying principles, plan, files and tests.
+- [ ] Obtain approval before installing packages or changing system settings.
+- [ ] Obtain permission before running destructive commands or modifying files outside the repository.
+- [ ] Leave future subsystems for their scheduled stages.
+- [ ] Wait for confirmation before starting the next task.
+- [ ] Report only tests actually run.
+- [ ] Report the results and stop after each task.
+- [ ] Explain the options and wait for approval before major architectural changes.
 
-### 0.5. Definition of Done для каждой задачи
+### 0.5. Definition of done for each task
 
-Задача считается завершённой, только когда:
-- [ ] Код реализован в минимальном объёме, необходимом для задачи.
-- [ ] Сборка проходит либо подробно описана блокирующая причина.
-- [ ] Выполнены соответствующие тесты/проверки.
-- [ ] Результаты тестов описаны честно.
-- [ ] Документация обновлена, если это нужно.
-- [ ] Агент объяснил код, ключевые решения и ограничения.
-- [ ] Агент предложил следующую небольшую задачу, но **не выполнил её**.
-- [ ] Получено подтверждение пользователя для продолжения.
+A task is complete only when all of the following hold.
+- [ ] The implementation covers the minimum scope required.
+- [ ] The build succeeds or the blocker is documented in detail.
+- [ ] Relevant tests and checks have run.
+- [ ] The report accurately describes the test results.
+- [ ] Documentation is up to date where needed.
+- [ ] The agent has explained the code, key decisions and limitations.
+- [ ] The agent has proposed the next small task and **left it unstarted**.
+- [ ] The user has approved continuing.
 
 ---
 
-## 1. Организация проекта и инструменты
+## 1. Project organization and tools
 
-### 1.1. Проверка Linux окружения
+### 1.1. Linux environment check
 
-- [ ] Проверить дистрибутив и версию Linux.
-- [ ] Проверить наличие Make.
-- [ ] Проверить NASM.
-- [ ] Проверить QEMU System i386.
-- [ ] Проверить GDB.
-- [ ] Проверить GRUB tools и ISO utilities.
-- [ ] Проверить GNU binutils.
-- [ ] Проверить наличие i686-elf toolchain.
-- [ ] Составить список отсутствующих компонентов.
-- [ ] Предложить установку; выполнять установку только после разрешения.
+- [ ] Identify the Linux distribution and version.
+- [ ] Check for Make.
+- [ ] Check NASM.
+- [ ] Check QEMU System i386.
+- [ ] Check GDB.
+- [ ] Check GRUB tools and ISO utilities.
+- [ ] Check GNU Binutils.
+- [ ] Check for the i686-elf toolchain.
+- [ ] List missing components.
+- [ ] Propose installation and wait for permission before installing.
 
-**Критерий:** понятный отчёт о готовности окружения и согласованный способ установки недостающего.
+**Acceptance criterion.** The environment readiness report is clear and the user has agreed on how to install missing tools.
 
 ### 1.2. Cross-toolchain
 
-- [ ] Подготовить или собрать i686-elf GCC и Binutils, если они отсутствуют.
-- [ ] Проверить target triple.
-- [ ] Проверить компиляцию тестового C-файла.
-- [ ] Проверить сборку ASM NASM в ELF32.
-- [ ] Проверить linker.
-- [ ] Зафиксировать инструкции настройки toolchain в документации.
+- [ ] Prepare or build i686-elf GCC and Binutils if missing.
+- [ ] Verify the target triple.
+- [ ] Compile a test C file.
+- [ ] Assemble NASM code into ELF32.
+- [ ] Verify the linker.
+- [ ] Document toolchain setup.
 
-**Критерий:** компилятор и linker работают независимо от host libc/ABI, сборка для i386 проверена.
+**Acceptance criterion.** The compiler and linker operate independently of the host libc and ABI, and an i386 build has been verified.
 
-### 1.3. Репозиторий
+### 1.3. Repository
 
-- [x] Создать структуру каталогов без преждевременных файлов.
-- [x] Добавить `AGENTS.md`.
-- [x] Добавить этот `docs/roadmap.md`.
-- [x] Добавить `README.md`.
-- [x] Добавить `.gitignore`.
-- [x] Инициализировать Git, если пользователь согласен.
-- [x] Зафиксировать исходное состояние коммитом.
+- [x] Create the directory structure with only the files needed now.
+- [x] Add `AGENTS.md`.
+- [x] Add `docs/roadmap.md`.
+- [x] Add `README.md`.
+- [x] Add `.gitignore`.
+- [x] Initialize Git with user approval.
+- [x] Commit the initial state.
 
-**Критерий:** проект организован и инструкции агента доступны в корне.
-
----
-
-## 2. Минимальное загрузочное ядро
-
-### 2.1. ELF и linker script
-
-- [ ] Изучить ELF в контексте ядра.
-- [x] Создать минимальный linker script.
-- [x] Определить entry point.
-- [x] Определить размещение Multiboot header.
-- [x] Определить минимальные секции: text, rodata, data, bss.
-- [x] Собрать ELF32.
-- [ ] Проверить его инструментами readelf/objdump.
-- [ ] Проверить адреса секций и entry point.
-
-**Критерий:** ELF ядра корректен и понятен; его структура задокументирована.
-
-### 2.2. Multiboot 1 и GRUB
-
-- [ ] Изучить требования Multiboot 1.
-- [x] Добавить заголовок Multiboot.
-- [x] Проверить, что GRUB распознаёт ядро.
-- [x] Создать минимальный `grub.cfg`.
-- [x] Создать ISO.
-- [x] Запустить GRUB в QEMU.
-
-**Критерий:** GRUB загружает ELF ядра; kernel entry point пока может быть простым.
-
-### 2.3. Entry point и стек
-
-- [x] Создать стартовый ASM-файл.
-- [x] Уточнить состояние CPU, предоставляемое Multiboot 1.
-- [x] Создать и выровнять начальный стек.
-- [x] Подготовить необходимые аргументы/данные для C.
-- [x] Вызвать `kernel_main`.
-- [x] Реализовать безопасный halt-loop.
-- [x] Не делать ненужных переходов в режимы, уже подготовленные GRUB.
-- [ ] Проверить точку входа через GDB.
-
-**Критерий:** ядро устойчиво достигает `kernel_main()`.
-
-### 2.4. Минимальная сборка и запуск
-
-- [x] Создать Makefile.
-- [x] Добавить цели build, ISO и run.
-- [x] Добавить run с QEMU.
-- [x] Проверить холодный запуск.
-- [x] Проверить повторяемость сборки.
-- [x] Документировать цикл сборки и запуска.
-
-**Критерий этапа:** минимальное ELF ядра загружается GRUB и выполняется в QEMU.
+**Acceptance criterion.** The project is organized and agent instructions are available at the root.
 
 ---
 
-## 3. Базовая консоль VGA
+## 2. Minimal bootable kernel
 
-### 3.1. Вывод символов
+### 2.1. ELF and linker script
 
-- [ ] Изучить VGA text mode, память и формат символа/атрибута.
-- [x] Создать минимальный интерфейс консоли.
-- [x] Реализовать вывод символа.
-- [x] Реализовать вывод строки.
-- [x] Реализовать перенос строки.
-- [x] Реализовать очистку.
-- [ ] Реализовать позиционирование курсора (если выбран аппаратный cursor).
-- [x] Реализовать прокрутку.
-- [x] Обработать backspace для консольного вывода, если это необходимо.
+- [ ] Study ELF in the context of a kernel.
+- [x] Create a minimal linker script.
+- [x] Define the entry point.
+- [x] Specify Multiboot header placement.
+- [x] Define the essential text, rodata, data and bss sections.
+- [x] Build an ELF32 image.
+- [ ] Inspect it with readelf and objdump.
+- [ ] Check section addresses and the entry point.
 
-### 3.2. Форматированный вывод
+**Acceptance criterion.** The kernel ELF is valid and its structure is understood and documented.
 
-- [x] Добавить простые форматы, необходимые ядру: строка, символ, знаковое/беззнаковое целое, hexadecimal.
-- [x] Не копировать полноценный printf без необходимости.
-- [ ] Проверить граничные значения.
-- [x] Проверить вывод адресов и значений регистров.
+### 2.2. Multiboot 1 and GRUB
 
-**Критерий:** ядро может сообщать диагностические сообщения и ошибки в текстовой консоли.
+- [ ] Study Multiboot 1 requirements.
+- [x] Add the Multiboot header.
+- [x] Verify that GRUB recognizes the kernel.
+- [x] Create a minimal `grub.cfg`.
+- [x] Create an ISO.
+- [x] Run GRUB in QEMU.
+
+**Acceptance criterion.** GRUB loads the kernel ELF. The entry point may still be minimal.
+
+### 2.3. Entry point and stack
+
+- [x] Create the startup assembly file.
+- [x] Identify the CPU state guaranteed by Multiboot 1.
+- [x] Set up and align the initial stack.
+- [x] Prepare arguments and data for C.
+- [x] Call `kernel_main`.
+- [x] Implement a safe halt loop.
+- [x] Avoid repeating CPU mode transitions already performed by GRUB.
+- [ ] Check the entry point in GDB.
+
+**Acceptance criterion.** The kernel reliably reaches `kernel_main()`.
+
+### 2.4. Minimal build and run workflow
+
+- [x] Create a Makefile.
+- [x] Add build, ISO and run targets.
+- [x] Make the run target start QEMU.
+- [x] Verify a cold boot.
+- [x] Verify build repeatability.
+- [x] Document the build and run workflow.
+
+**Stage acceptance criterion.** GRUB loads the minimal kernel ELF and it runs in QEMU.
 
 ---
 
-## 4. GDT и сегментация
+## 3. Basic VGA console
 
-### 4.1. Теория
+### 3.1. Character output
 
-- [ ] Изучить сегментацию i386.
-- [ ] Изучить descriptor, selector, base, limit и flags.
-- [ ] Изучить flat memory model.
-- [ ] Изучить GDTR.
+- [ ] Study VGA text mode, video memory and the character and attribute format.
+- [x] Create a minimal console interface.
+- [x] Implement character output.
+- [x] Implement string output.
+- [x] Handle newlines.
+- [x] Implement screen clearing.
+- [ ] Implement cursor positioning if using a hardware cursor.
+- [x] Implement scrolling.
+- [x] Handle backspace in console output if needed.
 
-### 4.2. Реализация
+### 3.2. Formatted output
 
-- [x] Определить минимальную GDT.
-- [x] Создать kernel code descriptor.
-- [x] Создать kernel data descriptor.
-- [x] Подготовить ASM-функцию загрузки GDT.
-- [x] Выполнить необходимый переход для обновления CS.
-- [x] Обновить остальные сегментные регистры.
-- [x] Проверить работу после загрузки новой GDT.
-- [x] Документировать selector и descriptor.
+- [x] Support the formats the kernel needs for strings, characters, signed and unsigned integers and hexadecimal values.
+- [x] Avoid copying a full printf implementation unnecessarily.
+- [ ] Test boundary values.
+- [x] Verify address and register output.
 
-**Критерий:** ядро использует свою минимальную GDT с flat model.
+**Acceptance criterion.** The kernel can display diagnostics and errors on the text console.
 
 ---
 
-## 5. IDT и исключения CPU
+## 4. GDT and segmentation
+
+### 4.1. Theory
+
+- [ ] Study i386 segmentation.
+- [ ] Study descriptors, selectors, bases, limits and flags.
+- [ ] Study the flat memory model.
+- [ ] Study GDTR.
+
+### 4.2. Implementation
+
+- [x] Define a minimal GDT.
+- [x] Create the kernel code descriptor.
+- [x] Create the kernel data descriptor.
+- [x] Write an assembly routine to load the GDT.
+- [x] Perform the jump needed to reload CS.
+- [x] Reload the remaining segment registers.
+- [x] Verify operation after loading the new GDT.
+- [x] Document selectors and descriptors.
+
+**Acceptance criterion.** The kernel uses its own minimal GDT with a flat memory model.
+
+---
+
+## 5. IDT and CPU exceptions
 
 ### 5.1. IDT
 
-- [ ] Изучить IDT и interrupt gate.
-- [ ] Изучить IDTR.
-- [x] Определить формат IDT entry.
-- [x] Создать таблицу.
-- [x] Создать ASM-функцию загрузки IDTR.
-- [x] Подготовить обработчики и их интерфейсы.
+- [ ] Study the IDT and interrupt gates.
+- [ ] Study IDTR.
+- [x] Define the IDT entry format.
+- [x] Create the table.
+- [x] Write an assembly function to load IDTR.
+- [x] Prepare handlers and their interfaces.
 
-### 5.2. Исключения
+### 5.2. Exceptions
 
-- [x] Создать ASM stubs для исключений.
-- [x] Учесть исключения с error code и без него.
-- [x] Определить единый формат interrupt frame.
-- [x] Передавать frame в C.
-- [x] Реализовать диагностический вывод.
-- [x] Обработать Divide Error.
-- [x] Обработать Invalid Opcode.
-- [x] Обработать General Protection Fault.
-- [x] Обработать Page Fault (первоначально диагностически, paging будет включён позже).
-- [ ] Добавить остальные основные исключения по мере необходимости.
-- [x] При критической ошибке безопасно остановить CPU.
+- [x] Create assembly stubs for exceptions.
+- [x] Account for exceptions with and without error codes.
+- [x] Define a common interrupt frame format.
+- [x] Pass the frame to C.
+- [x] Implement diagnostic output.
+- [x] Handle divide errors.
+- [x] Handle invalid opcodes.
+- [x] Handle general protection faults.
+- [x] Handle page faults initially with diagnostics. Paging will be enabled later.
+- [ ] Add other major exceptions as needed.
+- [x] Halt the CPU safely on critical errors.
 
-### 5.3. Проверка
+### 5.3. Verification
 
-- [ ] Создать тест деления на ноль.
-- [ ] Создать тест Invalid Opcode, если это безопасно в тестовой среде.
-- [ ] Проверить error code и frame.
-- [ ] Проверить корректность halt при фатальном исключении.
-- [ ] Проверить, что обработчик не возвращается некорректно.
+- [ ] Create a division-by-zero test.
+- [ ] Test invalid opcodes if safe in the test environment.
+- [ ] Check the error code and frame.
+- [ ] Verify that fatal exceptions halt the CPU correctly.
+- [ ] Verify that the handler never returns incorrectly.
 
-**Критерий:** основные CPU exceptions перехватываются и диагностируются.
+**Acceptance criterion.** The kernel catches and diagnoses the main CPU exceptions.
 
 ---
 
-## 6. PIC и аппаратные IRQ
+## 6. PIC and hardware IRQs
 
 ### 6.1. PIC
 
-- [ ] Изучить 8259 PIC и IRQ.
-- [ ] Изучить remapping IRQ.
-- [ ] Реализовать remapping PIC.
-- [ ] Настроить маски IRQ.
-- [ ] Реализовать EOI.
-- [ ] Реализовать управление масками.
-- [ ] Документировать IRQ mapping.
+- [x] Study the 8259 PIC and IRQs.
+- [x] Study IRQ remapping.
+- [x] Implement PIC remapping.
+- [x] Configure IRQ masks.
+- [x] Implement end-of-interrupt (EOI) signaling.
+- [x] Implement mask control.
+- [x] Document IRQ mappings.
 
-### 6.2. Общий IRQ handling
+### 6.2. Common IRQ handling
 
-- [ ] Создать ASM stubs для IRQ.
-- [ ] Передавать IRQ frame в C.
-- [ ] Организовать регистрацию/диспетчеризацию IRQ handler простым способом.
-- [ ] Проверить отправку EOI.
-- [ ] Проверить маскирование и размаскирование.
+- [x] Create assembly stubs for IRQs.
+- [x] Pass the IRQ frame to C.
+- [x] Keep IRQ handler registration and dispatch simple.
+- [x] Verify EOI delivery.
+- [x] Test masking and unmasking.
 
-**Критерий:** ядро принимает аппаратные IRQ, корректно обслуживает их и возвращается.
+**Acceptance criterion.** The kernel receives hardware IRQs, handles them correctly and returns.
 
 ---
 
-## 7. PIT и время
+## 7. PIT and timekeeping
 
 ### 7.1. PIT
 
-- [ ] Изучить PIT.
-- [ ] Настроить PIT на выбранную частоту.
-- [ ] Реализовать IRQ0 handler.
-- [ ] Создать счётчик ticks.
-- [ ] Обеспечить безопасное чтение счётчика с учётом атомарности/IRQ.
-- [ ] Реализовать базовую задержку.
-- [ ] Избегать активного ожидания там, где уже возможно ожидание через scheduler.
-- [ ] Документировать точность и ограничения.
+- [x] Study the PIT.
+- [x] Configure the PIT for the selected frequency.
+- [x] Implement the IRQ0 handler.
+- [x] Create a tick counter.
+- [ ] Ensure safe counter reads, accounting for atomicity and IRQs.
+- [x] Implement a basic delay.
+- [ ] Avoid busy waiting when the scheduler can already suspend a task.
+- [x] Document accuracy and limitations.
 
-### 7.2. Проверка
+### 7.2. Verification
 
-- [ ] Проверить ticks.
-- [ ] Проверить приблизительную частоту.
-- [ ] Проверить поведение при долгой работе.
-- [ ] Проверить корректность обработки overflow счётчика.
+- [x] Check tick counts.
+- [x] Check the approximate frequency.
+- [x] Test prolonged operation.
+- [ ] Check counter overflow handling.
 
-**Критерий:** ядро получает регулярные таймерные события и имеет базовый источник времени.
+**Acceptance criterion.** The kernel receives regular timer events and has a basic time source.
 
 ---
 
-## 8. Multiboot information и карта памяти
+## 8. Multiboot information and memory map
 
 ### 8.1. Multiboot data
 
-- [ ] Изучить структуру Multiboot 1 information.
-- [x] Проверить magic и наличие информации.
-- [x] Разобрать memory map.
-- [x] Разобрать доступные поля, которые нужны проекту.
-- [x] Проверить расположение информации в памяти.
-- [x] Не использовать память, принадлежащую ядру, загрузочным структурам или зарезервированным областям.
-- [x] Документировать диапазоны и правила исключения.
+- [ ] Study the Multiboot 1 information structure.
+- [x] Verify the magic value and the presence of boot information.
+- [x] Parse the memory map.
+- [x] Parse the available fields needed by the project.
+- [x] Check where the information resides in memory.
+- [x] Exclude memory occupied by the kernel, boot structures and reserved regions from allocation.
+- [x] Document ranges and exclusion rules.
 
-### 8.2. Физические диапазоны
+### 8.2. Physical ranges
 
-- [x] Построить список usable и reserved ranges.
-- [x] Ограничить обработку адресами, представимыми в 32-bit.
-- [x] Учесть диапазоны, пересекающие границу 4 ГБ.
-- [x] Учесть alignment.
-- [x] Учесть RAM и memory holes.
+- [x] List usable and reserved ranges.
+- [x] Limit processing to addresses representable in 32 bits.
+- [x] Handle ranges crossing the 4 GiB boundary.
+- [x] Account for alignment.
+- [x] Account for RAM and memory holes.
 
-**Критерий:** ядро умеет безопасно определять доступные диапазоны RAM по данным загрузчика.
+**Acceptance criterion.** The kernel safely identifies usable RAM ranges from bootloader data.
 
 ---
 
-## 9. Физический менеджер памяти (PMM)
+## 9. Physical memory manager (PMM)
 
 ### 9.1. Bitmap allocator
 
-- [ ] Изучить allocator физических страниц.
-- [x] Выбрать простой bitmap.
-- [x] Определить состояние страниц: usable, reserved, allocated.
-- [x] Создать bitmap с учётом фактических usable ranges.
-- [x] Зарезервировать kernel image.
-- [x] Зарезервировать Multiboot information и связанные структуры.
-- [x] Зарезервировать bitmap и собственные структуры PMM.
-- [x] Зарезервировать области, не являющиеся usable RAM.
-- [x] Реализовать выделение одной страницы.
-- [x] Реализовать освобождение страницы.
-- [x] Реализовать проверки alignment и допустимости адреса.
-- [ ] Реализовать диагностику исчерпания памяти.
-- [x] Не использовать PMM для собственных структур до безопасной bootstrap-инициализации.
+- [ ] Study physical page allocation.
+- [x] Choose a simple bitmap.
+- [x] Define usable, reserved and allocated page states.
+- [x] Build the bitmap from actual usable ranges.
+- [x] Reserve the kernel image.
+- [x] Reserve Multiboot information and related structures.
+- [x] Reserve the bitmap and internal PMM structures.
+- [x] Reserve all regions outside usable RAM.
+- [x] Implement single-page allocation.
+- [x] Implement page release.
+- [x] Check address alignment and validity.
+- [ ] Report memory exhaustion.
+- [x] Avoid allocating PMM structures through the PMM until bootstrap initialization makes this safe.
 
-### 9.2. Проверка
+### 9.2. Verification
 
-- [x] Выделить несколько страниц.
-- [x] Проверить alignment.
-- [ ] Проверить уникальность адресов.
-- [x] Освободить страницы.
-- [x] Проверить повторное выделение.
-- [ ] Проверить исчерпание и восстановление.
-- [ ] Проверить, что reserved pages не выдаются.
+- [x] Allocate several pages.
+- [x] Check alignment.
+- [ ] Verify address uniqueness.
+- [x] Free the pages.
+- [x] Test reallocation.
+- [ ] Test exhaustion and recovery.
+- [ ] Verify that the allocator never hands out reserved pages.
 
-**Критерий:** PMM безопасно выделяет и освобождает физические страницы 4 КБ.
+**Acceptance criterion.** The PMM safely allocates and frees 4 KiB physical pages.
 
 ---
 
-## 10. Paging / виртуальная память
+## 10. Paging and virtual memory
 
-### 10.1. Теория
+### 10.1. Theory
 
-- [ ] Изучить 32-bit paging.
-- [ ] Изучить PDE/PTE.
-- [ ] Изучить адресные поля: directory, table, offset.
-- [ ] Изучить CR0.PG.
-- [ ] Изучить CR3.
-- [ ] Изучить CR2.
-- [ ] Изучить present, writable, user и другие нужные flags.
-- [ ] Изучить TLB и его инвалидирование.
-- [ ] Изучить Page Fault.
+- [ ] Study 32-bit paging.
+- [ ] Study PDEs and PTEs.
+- [ ] Study the directory, table and offset fields of an address.
+- [ ] Study CR0.PG.
+- [ ] Study CR3.
+- [ ] Study CR2.
+- [ ] Study the present, writable, user and other required flags.
+- [ ] Study the TLB and its invalidation.
+- [ ] Study page faults.
 
 ### 10.2. Bootstrap mapping
 
-- [x] Спроектировать mapping, необходимый для включения paging.
-- [x] Не отображать все 4 ГБ в RAM без необходимости.
-- [x] Обеспечить отображение кода, данных, стека, GDT, IDT и необходимых загрузочных структур.
-- [x] Обеспечить mapping для работы с физическими страницами и таблицами.
-- [x] Подготовить page directory и page tables.
-- [x] Переключить CR3.
-- [x] Включить paging через CR0.
-- [x] Проверить работу после включения paging.
-- [x] Сохранить безопасный mapping, необходимый для продолжения исполнения.
+- [x] Design the mappings required to enable paging.
+- [x] Avoid mapping the full 4 GiB to RAM unnecessarily.
+- [x] Map code, data, stack, GDT, IDT and required boot structures.
+- [x] Provide mappings for access to physical pages and page tables.
+- [x] Prepare the page directory and page tables.
+- [x] Load CR3.
+- [x] Enable paging via CR0.
+- [x] Check operation after enabling paging.
+- [x] Preserve the mappings needed to continue execution safely.
 
-### 10.3. Управление mapping
+### 10.3. Mapping management
 
-- [x] Реализовать создание page table.
-- [x] Реализовать mapping виртуальной страницы.
-- [x] Реализовать unmapping.
-- [ ] Реализовать изменение атрибутов страницы.
-- [x] Реализовать перевод/проверку mapping в пределах доступных механизмов.
-- [x] Инвалидировать TLB при необходимости.
-- [x] Обработать отсутствие page table.
-- [x] Обработать ошибки выделения таблиц.
+- [x] Implement page table creation.
+- [x] Implement virtual page mapping.
+- [x] Implement unmapping.
+- [ ] Implement page attribute changes.
+- [x] Implement translation and mapping checks within the available mechanisms.
+- [x] Invalidate the TLB when needed.
+- [x] Handle absent page tables.
+- [x] Handle table allocation failures.
 
 ### 10.4. Page Fault
 
-- [x] Реализовать handler Page Fault.
-- [x] Считать CR2 в ASM и передать в C.
-- [x] Разбирать error code.
-- [x] Выводить fault address и диагностические данные.
-- [x] Не пытаться автоматически восстанавливать все fault.
-- [x] Реализовать контролируемое завершение при fatal fault.
+- [x] Implement the page fault handler.
+- [x] Read CR2 in assembly and pass its value to C.
+- [x] Decode the error code.
+- [x] Print the fault address and diagnostics.
+- [x] Avoid attempting automatic recovery from every fault.
+- [x] Halt in a controlled manner on fatal faults.
 
-### 10.5. Проверка
+### 10.5. Verification
 
-- [x] Проверить корректные mapping.
-- [x] Проверить unmapping.
-- [x] Проверить доступ к unmapped address в отдельном тесте.
-- [ ] Проверить writable/read-only, если реализовано.
-- [x] Проверить invalidation TLB.
-- [x] Проверить корректность после включения paging.
+- [x] Test valid mappings.
+- [x] Test unmapping.
+- [x] Test access to an unmapped address separately.
+- [ ] Test writable and read-only access if implemented.
+- [x] Check TLB invalidation.
+- [x] Verify correct operation after enabling paging.
 
-**Критерий:** paging работает; ядро управляет mapping 4-КБ страниц и диагностирует Page Fault.
+**Acceptance criterion.** Paging works, the kernel manages 4 KiB page mappings and diagnoses page faults.
 
 ---
 
 ## 11. Kernel heap
 
-### 11.1. Базовая реализация
+### 11.1. Basic implementation
 
-- [ ] Определить область heap.
-- [ ] Использовать PMM для backing memory.
-- [ ] Начать с простого allocator.
-- [ ] Определить заголовок блока и alignment.
-- [ ] Реализовать выделение.
-- [ ] Реализовать освобождение.
-- [ ] Реализовать разделение блока при необходимости.
-- [ ] Реализовать объединение соседних свободных блоков.
-- [ ] Реализовать `kmalloc`.
-- [ ] Реализовать `kfree`.
-- [ ] При необходимости добавить `krealloc`/`kcalloc` позже.
-- [ ] Проверять overflow размера.
-- [ ] Проверять некорректные указатели настолько, насколько это возможно для выбранного дизайна.
-- [ ] Не пытаться реализовать полноценную libc malloc.
+- [ ] Define the heap region.
+- [ ] Use the PMM for backing memory.
+- [ ] Start with a simple allocator.
+- [ ] Define the block header and alignment.
+- [ ] Implement allocation.
+- [ ] Implement deallocation.
+- [ ] Split blocks as needed.
+- [ ] Coalesce adjacent free blocks.
+- [ ] Implement `kmalloc`.
+- [ ] Implement `kfree`.
+- [ ] Add `krealloc`/`kcalloc` later if needed.
+- [ ] Check for size overflow.
+- [ ] Detect invalid pointers as far as the design allows.
+- [ ] Keep a full libc malloc implementation out of scope.
 
-### 11.2. Проверка
+### 11.2. Verification
 
-- [ ] Выделить блоки разных размеров.
-- [ ] Проверить alignment.
-- [ ] Освободить блоки в разных порядках.
-- [ ] Проверить split/merge.
-- [ ] Проверить исчерпание.
-- [ ] Проверить простые стресс-тесты.
-- [ ] Проверить целостность heap.
+- [ ] Allocate blocks of various sizes.
+- [ ] Check alignment.
+- [ ] Free blocks in different orders.
+- [ ] Test splitting and coalescing.
+- [ ] Test exhaustion.
+- [ ] Run simple stress tests.
+- [ ] Verify heap integrity.
 
-**Критерий:** kernel heap работает с переменными размерами, имеет тесты и диагностические проверки.
+**Acceptance criterion.** The kernel heap supports variable allocation sizes and includes tests and diagnostic checks.
 
 ---
 
 ## 12. PS/2 keyboard
 
-### 12.1. Ввод
+### 12.1. Input
 
-- [ ] Изучить PS/2 keyboard и контроллер на уровне, необходимом для проекта.
-- [ ] Обработать IRQ1.
-- [ ] Читать scancode.
-- [ ] Разобраться в make/break codes.
-- [ ] Реализовать простую таблицу scancode-to-character.
-- [ ] Реализовать Shift.
-- [ ] Реализовать Enter.
-- [ ] Реализовать Backspace.
-- [ ] Реализовать Caps Lock.
-- [ ] Реализовать буфер ввода.
-- [ ] Обеспечить безопасный обмен между IRQ handler и кодом потребителя.
-- [ ] Не реализовывать сложную поддержку раскладок на начальном этапе.
+- [ ] Study the PS/2 keyboard and controller in the detail needed for the project.
+- [ ] Handle IRQ1.
+- [ ] Read scan codes.
+- [ ] Study make and break codes.
+- [ ] Implement a simple scan code to character lookup table.
+- [ ] Support Shift.
+- [ ] Support Enter.
+- [ ] Support Backspace.
+- [ ] Support Caps Lock.
+- [ ] Implement an input buffer.
+- [ ] Ensure safe data exchange between the IRQ handler and the consumer.
+- [ ] Defer complex keyboard layout support.
 
-### 12.2. Проверка
+### 12.2. Verification
 
-- [ ] Проверить обычные клавиши.
-- [ ] Проверить Shift.
-- [ ] Проверить Backspace.
-- [ ] Проверить Enter.
-- [ ] Проверить buffer full.
-- [ ] Проверить повтор клавиши и break code.
-- [ ] Проверить отсутствие потери/повреждения данных при обработке.
+- [ ] Test ordinary keys.
+- [ ] Test Shift.
+- [ ] Test Backspace.
+- [ ] Test Enter.
+- [ ] Test a full buffer.
+- [ ] Test key repeat and break codes.
+- [ ] Check for data loss or corruption during processing.
 
-**Критерий:** ядро принимает базовый клавиатурный ввод.
+**Acceptance criterion.** The kernel accepts basic keyboard input.
 
 ---
 
 ## 13. Kernel shell
 
-### 13.1. Ввод команд
+### 13.1. Command input
 
-- [ ] Создать буфер строки.
-- [ ] Реализовать ввод через keyboard subsystem.
-- [ ] Реализовать Enter и Backspace.
-- [ ] Реализовать ограничение длины.
-- [ ] Реализовать очистку буфера.
-- [ ] Реализовать простой parser.
-- [ ] Разделять command и аргументы минимально необходимым образом.
+- [ ] Create a line buffer.
+- [ ] Read input through the keyboard subsystem.
+- [ ] Handle Enter and Backspace.
+- [ ] Enforce a length limit.
+- [ ] Clear the buffer.
+- [ ] Implement a simple parser.
+- [ ] Separate commands from arguments with minimal parsing.
 
-### 13.2. Команды
+### 13.2. Commands
 
-Начальный набор:
+Initial commands
 - [ ] `help`
 - [ ] `clear`
 - [ ] `ticks`
 - [ ] `mem`
-- [ ] `reboot` (только после отдельного изучения и проверки)
+- [ ] `reboot` (only after separate study and testing)
 - [ ] `halt`
 
-Дополнительные команды после дальнейших этапов:
+Additional commands after later stages
 - [ ] `tasks`
 - [ ] `ls`
 - [ ] `cat`
 - [ ] `run`
 
-### 13.3. Проверка
+### 13.3. Verification
 
-- [ ] Проверить неизвестную команду.
-- [ ] Проверить пустую строку.
-- [ ] Проверить длинную строку.
-- [ ] Проверить аргументы.
-- [ ] Проверить устойчивость shell.
+- [ ] Test an unknown command.
+- [ ] Test an empty line.
+- [ ] Test a long line.
+- [ ] Test arguments.
+- [ ] Check shell stability.
 
-**Критерий:** интерактивная kernel shell выполняет простые команды.
+**Acceptance criterion.** The interactive kernel shell runs simple commands.
 
 ---
 
-## 14. Kernel threads и scheduler
+## 14. Kernel threads and scheduler
 
-### 14.1. Контекст
+### 14.1. Context
 
-- [ ] Изучить context switch на i386.
-- [ ] Определить, какие регистры необходимо сохранять.
-- [ ] Изучить interrupt frame и stack layout.
-- [ ] Определить структуру task/thread.
-- [ ] Определить stack для каждой задачи.
-- [ ] Определить состояния задачи.
-- [ ] Создать ASM context switch с документированным ABI.
-- [ ] Проверить переключение вручную между двумя kernel threads до интеграции с timer.
+- [ ] Study context switching on i386.
+- [ ] Identify which registers to save.
+- [ ] Study the interrupt frame and stack layout.
+- [ ] Define a task or thread structure.
+- [ ] Define a stack for each task.
+- [ ] Define task states.
+- [ ] Implement context switching in assembly with a documented ABI.
+- [ ] Test manual switching between two kernel threads before timer integration.
 
 ### 14.2. Scheduler
 
-- [ ] Реализовать список задач минимальным способом.
-- [ ] Реализовать создание kernel thread.
-- [ ] Реализовать Round Robin.
-- [ ] Интегрировать scheduler с PIT или безопасным механизмом переключения.
-- [ ] Реализовать idle thread.
-- [ ] Реализовать завершение thread.
-- [ ] Реализовать освобождение ресурсов завершившейся задачи.
-- [ ] Не вводить сложные приоритеты или SMP.
+- [ ] Implement a minimal task list.
+- [ ] Implement kernel thread creation.
+- [ ] Implement round-robin scheduling.
+- [ ] Integrate the scheduler with the PIT or a safe switching mechanism.
+- [ ] Implement an idle thread.
+- [ ] Implement thread termination.
+- [ ] Release resources when a task finishes.
+- [ ] Avoid complex priorities and SMP.
 
-### 14.3. Проверка
+### 14.3. Verification
 
-- [ ] Запустить две задачи.
-- [ ] Проверить чередование.
-- [ ] Проверить сохранение контекста.
-- [ ] Проверить stack каждой задачи.
-- [ ] Проверить завершение.
-- [ ] Проверить idle.
-- [ ] Проверить длительное выполнение.
+- [ ] Run two tasks.
+- [ ] Verify that they alternate.
+- [ ] Check context preservation.
+- [ ] Check each task's stack.
+- [ ] Test termination.
+- [ ] Test idle behavior.
+- [ ] Test prolonged execution.
 
-**Критерий:** несколько kernel threads работают по очереди под управлением scheduler.
+**Acceptance criterion.** The scheduler runs multiple kernel threads in turn.
 
 ---
 
-## 15. Ring 3, TSS и системные вызовы
+## 15. Ring 3, TSS and system calls
 
-### 15.1. Подготовка привилегий
+### 15.1. Privilege setup
 
-- [ ] Изучить CPL, DPL, RPL и privilege transitions.
-- [ ] Изучить TSS в контексте i386.
-- [ ] Определить минимальную TSS.
-- [ ] Добавить TSS descriptor.
-- [ ] Загрузить TSS.
-- [ ] Настроить user code/data descriptors.
-- [ ] Подготовить user stack.
+- [ ] Study CPL, DPL, RPL and privilege transitions.
+- [ ] Study the TSS on i386.
+- [ ] Define a minimal TSS.
+- [ ] Add a TSS descriptor.
+- [ ] Load the TSS.
+- [ ] Set up user code and data descriptors.
+- [ ] Prepare the user stack.
 
-### 15.2. Переход в user mode
+### 15.2. Entering user mode
 
-- [ ] Реализовать подготовленный переход в Ring 3.
-- [ ] Проверить выполнение простого user code.
-- [ ] Проверить возврат/interrupt из Ring 3.
-- [ ] Проверить, что пользовательский код не выполняется с привилегиями Ring 0.
-- [ ] Не запускать произвольные ELF-программы до создания загрузчика пользовательских программ.
+- [ ] Implement the planned transition to Ring 3.
+- [ ] Verify execution of simple user code.
+- [ ] Test interrupt entry from Ring 3 and return.
+- [ ] Verify that user code runs without Ring 0 privileges.
+- [ ] Wait for a user program loader before running arbitrary ELF programs.
 
 ### 15.3. Syscalls
 
-- [ ] Определить минимальный syscall ABI.
-- [ ] Выбрать механизм входа в ядро, совместимый с выбранной моделью i386.
-- [ ] Реализовать dispatch.
-- [ ] Реализовать один syscall для вывода или другой минимальный syscall.
-- [ ] Проверять аргументы и указатели пользовательского пространства.
-- [ ] Не доверять user pointers.
-- [ ] Обрабатывать неизвестный syscall.
+- [ ] Define a minimal syscall ABI.
+- [ ] Choose a kernel entry mechanism compatible with the selected i386 model.
+- [ ] Implement dispatch.
+- [ ] Implement one output syscall or another minimal syscall.
+- [ ] Validate arguments and user-space pointers.
+- [ ] Treat user pointers as untrusted.
+- [ ] Handle unknown syscalls.
 
-### 15.4. Проверка
+### 15.4. Verification
 
-- [ ] Запустить user-mode test.
-- [ ] Проверить syscall.
-- [ ] Проверить fault при недопустимых действиях.
-- [ ] Проверить границы пользовательского пространства.
-- [ ] Проверить возврат из syscall.
+- [ ] Run a user-mode test.
+- [ ] Test the syscall.
+- [ ] Verify that forbidden operations trigger faults.
+- [ ] Check user-space boundaries.
+- [ ] Test return from a syscall.
 
-**Критерий:** ядро запускает простой код Ring 3 и предоставляет минимальный syscall interface.
+**Acceptance criterion.** The kernel runs simple Ring 3 code and provides a minimal syscall interface.
 
 ---
 
-## 16. RAMFS и файловый интерфейс
+## 16. RAMFS and file interface
 
 ### 16.1. RAMFS
 
-- [ ] Определить простую структуру файла.
-- [ ] Определить структуру каталога.
-- [ ] Определить ограничения RAMFS.
-- [ ] Реализовать создание файла.
-- [ ] Реализовать чтение.
-- [ ] Реализовать запись.
-- [ ] Реализовать удаление.
-- [ ] Реализовать простые каталоги.
-- [ ] Реализовать listing.
-- [ ] Использовать heap только после проверки его стабильности.
+- [ ] Define a simple file structure.
+- [ ] Define a directory structure.
+- [ ] Define RAMFS limits.
+- [ ] Implement file creation.
+- [ ] Implement reading.
+- [ ] Implement writing.
+- [ ] Implement deletion.
+- [ ] Implement simple directories.
+- [ ] Implement directory listing.
+- [ ] Use the heap only after verifying its stability.
 
-### 16.2. Общий интерфейс
+### 16.2. Common interface
 
-- [ ] Определить минимальный интерфейс file operations.
-- [ ] Не строить сложную VFS заранее.
-- [ ] Подготовить интерфейс, который позволит shell использовать RAMFS.
-- [ ] Документировать ограничения.
+- [ ] Define a minimal file operations interface.
+- [ ] Defer complex VFS design.
+- [ ] Provide an interface for the shell to use RAMFS.
+- [ ] Document limitations.
 
-### 16.3. Проверка
+### 16.3. Verification
 
-- [ ] Создать файл.
-- [ ] Записать содержимое.
-- [ ] Прочитать содержимое.
-- [ ] Перезаписать.
-- [ ] Удалить.
-- [ ] Проверить ошибки.
-- [ ] Проверить граничные размеры.
+- [ ] Create a file.
+- [ ] Write content.
+- [ ] Read the content.
+- [ ] Overwrite it.
+- [ ] Delete the file.
+- [ ] Test error handling.
+- [ ] Test boundary sizes.
 
-**Критерий:** RAMFS работает и доступна через kernel shell.
-
----
-
-## 17. Диск и файловая система на диске
-
-### 17.1. Дисковый интерфейс
-
-- [ ] Выбрать виртуальное дисковое устройство QEMU для учебного этапа.
-- [ ] Изучить выбранный интерфейс.
-- [ ] Если выбран ATA PIO: изучить регистры, команды, status, timeout и ошибки.
-- [ ] Реализовать чтение сектора.
-- [ ] Реализовать запись сектора.
-- [ ] Обрабатывать timeout и device error.
-- [ ] Не предполагать, что устройство всегда отвечает.
-- [ ] Создать тестовый виртуальный диск.
-- [ ] Не использовать host-диск в качестве тестового устройства.
-
-### 17.2. Файловая система
-
-- [ ] Выбрать FAT12 или другую согласованную простую FS.
-- [ ] Изучить формат.
-- [ ] Реализовать чтение структуры.
-- [ ] Реализовать поиск файлов.
-- [ ] Реализовать чтение файла.
-- [ ] Реализовать запись, только после безопасной реализации чтения.
-- [ ] Реализовать создание/удаление, если это входит в выбранный scope.
-- [ ] Подключить FS к shell.
-
-### 17.3. Проверка
-
-- [ ] Использовать исключительно disposable QEMU disk image.
-- [ ] Проверить чтение.
-- [ ] Проверить запись на тестовом образе.
-- [ ] Проверить ошибки и неправильные данные.
-- [ ] Проверить повторный запуск и сохранение данных.
-
-**Критерий:** ядро читает (и, если реализовано, записывает) файлы на виртуальном диске.
+**Acceptance criterion.** RAMFS works and is accessible through the kernel shell.
 
 ---
 
-## 18. Дополнительные улучшения (не обязательны для первой версии)
+## 17. Disk and on-disk file system
 
-Каждая функция ниже — отдельная задача и требует согласования:
+### 17.1. Disk interface
+
+- [ ] Choose a virtual disk device in QEMU for this stage.
+- [ ] Study the selected interface.
+- [ ] If using ATA PIO, study registers, commands, status, timeouts and errors.
+- [ ] Implement sector reads.
+- [ ] Implement sector writes.
+- [ ] Handle timeouts and device errors.
+- [ ] Account for devices that stop responding.
+- [ ] Create a virtual test disk.
+- [ ] Never use a host disk as a test device.
+
+### 17.2. File system
+
+- [ ] Choose FAT12 or another agreed simple file system.
+- [ ] Study the format.
+- [ ] Read the file system structures.
+- [ ] Implement file lookup.
+- [ ] Implement file reading.
+- [ ] Implement writes only after reads work safely.
+- [ ] Implement creation and deletion if within the agreed scope.
+- [ ] Connect the file system to the shell.
+
+### 17.3. Verification
+
+- [ ] Use only a disposable QEMU disk image.
+- [ ] Test reads.
+- [ ] Test writes on the test image.
+- [ ] Test errors and malformed data.
+- [ ] Verify that data persists across restarts.
+
+**Acceptance criterion.** The kernel reads files on a virtual disk and writes them if write support is implemented.
+
+---
+
+## 18. Improvements optional for the first release
+
+Each feature below is a separate task requiring approval.
 
 - [ ] Higher-half kernel.
-- [ ] Раздельные адресные пространства процессов.
-- [ ] Copy-on-write — только после изучения и при обоснованной цели.
+- [ ] Separate address spaces for processes.
+- [ ] Copy-on-write only after study and with a clear purpose.
 - [ ] IPC.
-- [ ] Системные часы более высокого уровня.
-- [ ] Улучшение консоли.
-- [ ] Улучшение scheduler.
-- [ ] Приоритеты задач.
-- [ ] Синхронизация: mutex/semaphore, если действительно необходимы.
-- [ ] Управление процессами.
-- [ ] ELF loader для user programs.
-- [ ] Улучшение файловой системы.
-- [ ] Улучшение драйверов.
-- [ ] Дополнительные устройства QEMU.
-- [ ] Логи и debug facilities.
+- [ ] A higher-level system clock.
+- [ ] Console improvements.
+- [ ] Scheduler improvements.
+- [ ] Task priorities.
+- [ ] Synchronization using mutexes or semaphores only if needed.
+- [ ] Process management.
+- [ ] An ELF loader for user programs.
+- [ ] File system improvements.
+- [ ] Driver improvements.
+- [ ] Additional QEMU devices.
+- [ ] Logging and debugging facilities.
 
-Не добавлять SMP, USB, network stack или GUI, пока они не являются отдельной осознанной учебной целью.
+Defer SMP, USB, a network stack and a GUI until each becomes a deliberate learning goal of its own.
 
 ---
 
-## 19. Общий список контрольных точек
+## 19. Milestones
 
-| Milestone | Ожидаемый результат |
+| Milestone | Expected result |
 |---|---|
-| M0 | Инструменты и сборочная среда готовы |
-| M1 | GRUB загружает минимальное ELF ядра |
-| M2 | Kernel entry и C entry работают |
-| M3 | VGA консоль выводит текст |
-| M4 | Собственная GDT |
-| M5 | IDT и CPU exceptions |
-| M6 | PIC и IRQ |
-| M7 | PIT и ticks |
-| M8 | Получена и разобрана карта памяти |
-| M9 | PMM выделяет физические страницы |
-| M10 | Paging включён и управляем |
-| M11 | Heap работает |
-| M12 | Клавиатурный ввод |
+| M0 | Tools and build environment are ready |
+| M1 | GRUB loads the minimal kernel ELF |
+| M2 | Kernel and C entry points work |
+| M3 | VGA console displays text |
+| M4 | Kernel has its own GDT |
+| M5 | IDT and CPU exceptions |
+| M6 | PIC and IRQs |
+| M7 | PIT and ticks |
+| M8 | Memory map obtained and parsed |
+| M9 | PMM allocates physical pages |
+| M10 | Paging enabled and managed |
+| M11 | Heap works |
+| M12 | Keyboard input |
 | M13 | Kernel shell |
-| M14 | Kernel threads и scheduler |
-| M15 | Ring 3 и syscall |
+| M14 | Kernel threads and scheduler |
+| M15 | Ring 3 and syscalls |
 | M16 | RAMFS |
-| M17 | Диск и файловая система |
-| M18 | Базовая учебная ОС завершена |
+| M17 | Disk and file system |
+| M18 | Basic educational OS complete |
 
 ---
 
-## 20. Шаблон отчёта агента после каждой задачи
+## 20. Agent report template for each task
 
-Агент должен завершать каждую задачу отчётом такого вида:
+The agent must end each task with a report in this format.
 
-### Задача
-Краткое название.
+### Task
+Short title.
 
-### Что изучили
-Краткое объяснение принципов и аппаратных механизмов.
+### What we learned
+Brief explanation of the principles and hardware mechanisms.
 
-### Что изменено
-Список файлов и назначение каждого.
+### Changes
+List of files and the purpose of each.
 
-### Реализация
-Объяснение ключевых функций, структур, алгоритмов и ASM интерфейсов.
+### Implementation
+Explanation of key functions, structures, algorithms and assembly interfaces.
 
-### Проверка
-- Команды, которые были запущены.
-- Результаты сборки.
-- Результаты тестирования.
-- Что не удалось проверить.
+### Verification
+- Commands run.
+- Build results.
+- Test results.
+- What could not be verified.
 
-### Ограничения
-Известные ограничения и упрощения.
+### Limitations
+Known limitations and simplifications.
 
-### Вопросы для самостоятельного изучения
-2–5 вопросов, связанных с текущей задачей.
+### Questions for independent study
+2–5 questions related to the current task.
 
-### Следующая задача
-Название и краткая цель следующего шага. Не выполнять её.
+### Next task
+Name and brief goal of the next step. Leave it unstarted.
 
-### Статус
-**Ожидаю подтверждения пользователя.**
+### Status
+**Awaiting user confirmation.**
 
 ---
 
-## 21. Правило начала каждой сессии
+## 21. Start of each session
 
-Перед началом работы агент должен:
+Before starting work, the agent must follow these steps.
 
-1. Прочитать `AGENTS.md`.
-2. Прочитать этот roadmap.
-3. Проверить текущий статус Git и рабочей директории.
-4. Найти последнюю завершённую задачу и её отчёт.
-5. Не повторять завершённые действия без необходимости.
-6. Предложить одну конкретную следующую задачу.
-7. Дождаться подтверждения, если задача ещё не была одобрена.
+1. Read `AGENTS.md`.
+2. Read this roadmap.
+3. Check Git status and the working directory.
+4. Find the last completed task and its report.
+5. Avoid repeating completed work unless necessary.
+6. Propose one specific next task.
+7. Wait for confirmation unless the task has already been approved.
 
-Roadmap не является разрешением на автономное выполнение всех этапов.
+The roadmap grants no permission to complete all stages autonomously.

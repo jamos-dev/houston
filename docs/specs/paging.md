@@ -1,5 +1,19 @@
-> **Историческая техническая спецификация.** Ниже сохранён исходный документ своего этапа. Текущее состояние ядра описано в [архитектуре Houston](../architecture.md).
+**English** · [Русский](../ru/specs/paging.md)
 
+# Houston — Paging specification (Stage 10)
+
+**Historical specification.** The original design is preserved below. See the [architecture](../architecture.md) for the current kernel.
+
+## Reading the original design
+
+- **Sections 2–3.** For 4 KiB pages the frame address occupies bits 31–12 (mask `0xFFFFF000`). Bits 10 and 11 are outside the address. Global pages depend on PGE, not PAT. Houston leaves global pages disabled. See the [paging definitions](../../include/arch/i386/paging.h).
+- **Sections 4–7.** Treat `max_addr` as an exclusive end when rounding up. Use 64-bit arithmetic for the 4 GiB boundary. For a mapping starting at zero, covering the full VGA range in section 12 requires `mapped_size >= 0xBA000`. The exclusive upper bound is `0xB8000 + 8192 = 0xBA000`. [Startup](../../src/arch/i386/memory/paging.c) identity maps the first 4 MiB using one table and reserves PDE[1023] for recursive access.
+- **Sections 7 and 10.** PAE being clear is a constraint of this design. [NASM](../../src/arch/i386/memory/paging_cpu.asm) implements one cdecl call, `paging_enable(uint32_t directory_phys)`. It reads the argument at `[esp + 4]`, loads CR3 and sets CR0.PG, changing EAX and arithmetic flags.
+- **Section 11.** Do not use the example's `ec_ptr[6]`. It reads beyond the [52-byte frame](../../include/arch/i386/idt.h). The error code is at offset 36 and EIP at 40. The [handler](../../src/arch/i386/interrupts/idt.c) uses `frame->err` and `paging_read_cr2()`.
+
+## Original document
+
+```text
 /* Houston — Paging Specification (Stage 10)
 
 This document specifies the paging implementation for Stage 10.
@@ -365,3 +379,4 @@ Maximum physical address: 4 GiB (0x100000000).
  */
 
 #endif /* HOUSTON_PAGING_SPECIFICATION_H */
+```
