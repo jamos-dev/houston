@@ -1,44 +1,116 @@
-# Houston — учебное ядро ОС i386
+# Houston
 
-Houston помогает изучать загрузку ядра, работу процессора, исключения и управление памятью на примере небольшого freestanding-ядра на C и NASM. GRUB 2 загружает ELF32 по протоколу Multiboot 1. Ядро работает в 32-битном Protected Mode на одном процессоре в Ring 0.
+**English** · [Русский](README.ru.md)
 
-Реализованы вывод на VGA, GDT, IDT с диагностикой четырёх исключений, разбор карты памяти, PMM, двухуровневый Paging и VMM. После инициализации ядро переходит в цикл HLT. Аппаратные IRQ отключены. Работа PIC и PIT требует отдельной проверки. Динамической кучи и многозадачности пока нет.
+Houston is an educational 32-bit x86 kernel written in freestanding C and NASM. It boots through GRUB 2 and runs on a single CPU in protected mode at Ring 0, without libc.
 
-## Инструменты
+## Project goals
 
-- GNU Make, NASM, кросс-компилятор `i686-elf-gcc` и линковщик `i686-elf-ld`.
-- GRUB 2 с `grub-mkrescue`, модулями i386-pc и xorriso для ISO.
-- `qemu-system-i386` для запуска, GDB для отладки. Для скрипта снимка экрана нужен Python 3.
+Trace a kernel from its first instruction to its first page mappings. Start with the [assembly entry point](src/arch/i386/boot/entry.asm), follow initialization in [kernel_main](src/kernel/core/main.c), then explore the [virtual memory tests](src/kernel/tests/vmm_test.c) to see how the kernel checks its own work.
 
-В [Makefile](Makefile) переменная `CROSS_TOOLCHAIN` указывает на локальный каталог инструментов. Если он отличается, передавай свой путь к каталогу, содержащему `bin/`, например `make iso CROSS_TOOLCHAIN=/opt/cross`.
+## Features
 
-## Сборка и запуск
+- VGA text output and kernel diagnostics.
+- Global and interrupt descriptor tables (GDT and IDT) with diagnostics for four CPU exceptions.
+- PIC and PIT initialization. QEMU checks covered timer IRQ0 delivery and masking on all 16 PIC lines. The standard build keeps maskable interrupts disabled (`IF=0`).
+- Physical frame allocation based on the Multiboot memory map, virtual page mapping and unmapping, and explicit release of empty page tables.
 
-Из корня репозитория выполни команды для обычной конфигурации.
+## Architecture
+
+GRUB 2 loads an ELF32 image using Multiboot 1. The NASM entry point sets up the stack and passes the boot magic and information pointer to C. The kernel initializes the CPU tables and devices, reads the memory map, then enables two-level paging without PAE. It uses 4 KiB pages, identity maps the first 4 MiB and accesses page tables through a recursive mapping.
+
+## Requirements
+
+| Task | Tools |
+| --- | --- |
+| Build the kernel | GNU Make, NASM, `i686-elf-gcc`, `i686-elf-ld` |
+| Create a bootable ISO | GRUB 2 (`grub-mkrescue`, `i386-pc` modules), xorriso |
+| Run and debug | `qemu-system-i386`, GDB with i386 support for debugging |
+| Optional [screenshot script](scripts/qemu_screenshot.py) | Python 3 |
+
+## Building
+
+Run commands from the repository root. The [Makefile](Makefile) looks for the cross-compiler and linker in `PATH`. If they are in `/opt/cross/bin/`, for example, run `export CROSS_TOOLCHAIN=/opt/cross` in your shell or use `make iso CROSS_TOOLCHAIN=/opt/cross` for one build. Run `unset CROSS_TOOLCHAIN` to resume searching `PATH`.
 
 ```bash
 make iso
+```
+
+This builds `build/houston.elf` and packages it in `build/houston.iso`. Use `make` for the ELF alone.
+
+## Running
+
+```bash
 qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 ```
 
-Команда `make` собирает только `build/houston.elf`. Команда `make run` создаёт ISO и запускает QEMU с 64 МиБ RAM. Признак успешной штатной загрузки на экране — `[PAGING] Recursive mapping verified`. Затем процессор останавливается в HLT.
+Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. After a successful boot the VGA display shows the line below. The CPU then enters a `HLT` loop, so the screen stays still.
 
-## Интеграционные тесты памяти
+```text
+[PAGING] Recursive mapping verified
+```
+
+## Testing
+
+Run the virtual memory manager (VMM) integration tests inside QEMU.
 
 ```bash
 make iso VMM_TESTS=1
 qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 ```
 
-Тестовый ELF находится в `build/vmm-tests/houston.elf`. На экране ожидаются `Passed: 8/8`, `Frame leak: 0` и `[VMM TEST] SUCCESS`. При первом сбое тесты выводят `FAIL` и причину.
+A successful run ends with these lines. On the first failure the suite reports `FAIL` and the reason.
 
-Обе конфигурации используют один `build/houston.iso`. Для возврата к обычному ядру снова выполни `make iso`. Очистка при переключении не нужна. Команда `make clean` удаляет весь каталог `build/`.
+```text
+[VMM TEST] Passed: 8/8
+[VMM TEST] Frame leak: 0
+[VMM TEST] SUCCESS
+```
 
-## Документация
+The test ELF lives in `build/vmm-tests/houston.elf`. Both builds write the same ISO. Run `make iso` to restore the standard image. Switching builds requires no cleanup. `make clean` removes the entire `build/` directory.
 
-- [Архитектура и дерево исходников](docs/architecture.md)
-- [Этапы разработки и текущий статус](docs/roadmap.md)
-- [Практические заметки и отладка](docs/notes.md)
-- [Правила разработки](AGENTS.md)
-- Спецификации прошлых этапов — [Multiboot 1](docs/specs/multiboot1.md), [PMM](docs/specs/pmm.md), [Paging](docs/specs/paging.md).
-- История проекта — [аудит перед Paging](docs/history/pre_paging_audit.md) и [предыдущее задание на реорганизацию](docs/history/source_reorganization.md).
+## Debugging
+
+Run `make debug` in one terminal. QEMU pauses before the first instruction. In a second terminal, start GDB with the matching ELF.
+
+```bash
+gdb build/houston.elf
+```
+
+```gdb
+target remote localhost:1234
+hbreak kernel_main
+continue
+info registers
+```
+
+For the test build, use `make debug VMM_TESTS=1` and `gdb build/vmm-tests/houston.elf`.
+
+## Project structure
+
+| Directory | Contents |
+| --- | --- |
+| [boot/](boot/) | GRUB configuration |
+| [linker/](linker/) | ELF linker script |
+| [include/](include/) | Kernel headers |
+| [src/arch/i386/](src/arch/i386/) | Entry point, CPU, interrupts, paging and timer |
+| [src/kernel/](src/kernel/) | Initialization, console, memory management and tests |
+| [src/drivers/](src/drivers/) | Device drivers |
+| [src/lib/](src/lib/) | Freestanding utility functions |
+| [scripts/](scripts/) | Host utilities |
+
+## Documentation
+
+- [Architecture and source tree](docs/architecture.md) · [Practical notes and debugging](docs/notes.md) · [Development guidelines](AGENTS.md) (Russian)
+- Earlier specifications — [Multiboot 1](docs/specs/multiboot1.md), [PMM](docs/specs/pmm.md) and [Paging](docs/specs/paging.md)
+- Project history — [Pre-paging audit](docs/history/pre_paging_audit.md) and [Source reorganization](docs/history/source_reorganization.md) (English)
+
+## Roadmap
+
+The next milestone is a kernel heap. Keyboard input, a shell and multitasking are planned for later stages. See the [development roadmap](docs/roadmap.md).
+
+## License
+
+Houston is licensed under the [MIT License](LICENSE).
+
+Copyright (c) 2026 Eugene Ponomarev (Jamos)
