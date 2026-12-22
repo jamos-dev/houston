@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-At step 13.1.4 the shell accepts lines of up to 127 characters and clears each line after Enter. A simple command parser comes next.
+At step 13.1.5 the shell parses lines of up to 127 characters. The first built-in command, `help`, comes next (13.2).
 
 ---
 
@@ -557,8 +557,8 @@ QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milest
 - [x] 13.1.3. Build a line and handle Enter and Backspace.
 - [x] Limit the line to 127 printable ASCII characters.
 - [x] 13.1.4. Clear the line after Enter for repeated input.
-- [ ] Implement a simple parser.
-- [ ] Separate commands from arguments with minimal parsing.
+- [x] 13.1.5. Split the line on spaces in place.
+- [x] Separate the command name and arguments (up to 16 words total).
 
 ### 13.2. Commands
 

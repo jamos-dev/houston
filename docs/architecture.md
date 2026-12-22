@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 13.1.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 13.1.5. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -178,11 +178,21 @@ Enter (`'\n'`) sets `line_ready` even at zero length. The newline stays out of t
 
 ### Repeated input (13.1.4)
 
-The function `shell_clear_line()` sets `line_length = 0`, `line_buffer[0] = '\0'` and `line_ready = false`. Both `shell_init()` at startup and `shell_run()` immediately after each completed line call it. Bytes beyond the first zero may retain old values. The keyboard queue and diagnostic counters are preserved. Command parsing and execution are still pending.
+The function `shell_clear_line()` sets `line_length = 0`, `line_buffer[0] = '\0'` and `line_ready = false`. Both `shell_init()` at startup and `shell_run()` after parsing each line call it. Bytes beyond the first zero may retain old values. The keyboard queue and diagnostic counters are preserved. Commands are not executed yet.
 
-In GDB, `break shell_clear_line if *(unsigned char *)&line_ready` skips the initial reset. Before clearing, inspect `x/s &line_buffer`, `p *(unsigned *)&line_length` and `x/ub &line_ready`. Repeat after `finish`. Expect an empty string, length 0 and flag 0.
+In GDB, `break shell_clear_line if *(unsigned char *)&line_ready` skips the initial reset. After parsing, `x/s` shows only the bytes up to the first zero. Before clearing, inspect `x/s &line_buffer`, `p *(unsigned *)&line_length` and `x/ub &line_ready`. Repeat after `finish`. Expect an empty string, length 0 and flag 0.
 
 One QEMU boot with 64 MiB and QMP covered 10 lines including `help`, three consecutive empty lines, Backspace after clearing and a 127-character line immediately followed by `z`. From 294 Set 1 bytes the shell received 147 characters including Enter and Backspace. Final checks showed `head == tail`, `error_count = 0` and `dropped_count = 0`.
+
+### Command line parsing (13.1.5)
+
+After Enter and before clearing the line, `shell_run()` calls `static int shell_parse_line(char *line, char **argv)`. It skips spaces, stores each word's starting address in `argv` and replaces the first space after each word with `'\0'`. ASCII 0x20 is the only separator. Quotes and backslashes are ordinary characters. No heap allocation is needed.
+
+The local `argv` array contains 17 pointers. Up to 16 words include the command name in `argv[0]`. Success returns the word count with `argv[argc] == NULL`. Empty and space-only lines return 0. On finding a 17th word the function returns -1 and sets `argv[0] = NULL`. Ignore all other entries on error. Word pointers are valid only until the line is cleared. The temporary variable `last_argc` preserves the latest result for GDB.
+
+In GDB set `break *shell_parse_line`. At i386 cdecl entry save the array address with `set $args = *(char ***)($esp + 8)`. After `finish` inspect `p/d (int)$eax`. For `echo hello world` expect 3. The commands `x/s $args[0]`, `x/s $args[1]`, `x/s $args[2]` show the three words and `p $args[3]` shows a null pointer. After clearing use `p *(int *)&last_argc`.
+
+In QEMU with 64 MiB, GDB and QMP verified 11 cases including a 127-character line, 16 and 17 words, and successful parsing of `mem` after overflow. A temporary isolated host test with AddressSanitizer and UndefinedBehaviorSanitizer checked 65 663 lines. It covered all space and letter patterns for lengths 0 through 15 and another 128 patterns of length 127.
 
 ## 5. Physical memory and the PMM
 

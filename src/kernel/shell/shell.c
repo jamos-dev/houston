@@ -1,10 +1,13 @@
 #include <stdbool.h>
+#include <stddef.h>
 #include "kernel/shell/shell.h"
 #include "arch/i386/cpu.h"
 #include "drivers/input/keyboard.h"
 
 /* Reserve one byte for the terminating NUL. */
 #define SHELL_LINE_SIZE 128u
+/* Count the command name as the first argument. */
+#define SHELL_MAX_ARGS 16
 
 static char line_buffer[SHELL_LINE_SIZE];
 static unsigned line_length;
@@ -13,6 +16,8 @@ static bool line_ready;
 /* Count all input bytes, including those ignored by the line editor. */
 static volatile char last_char;
 static volatile uint32_t char_count;
+/* Temporary parser result for GDB until command dispatch is available. */
+static volatile int last_argc;
 
 static void shell_clear_line(void)
 {
@@ -41,6 +46,35 @@ static void shell_process_char(char ch)
     }
 }
 
+/* Split a writable C string in place. argv needs SHELL_MAX_ARGS + 1 slots.
+ * On overflow return -1 and expose no partial command.
+ */
+static int shell_parse_line(char *line, char **argv)
+{
+    int argc = 0;
+
+    while (*line != '\0') {
+        if (*line == ' ') {
+            ++line;
+            continue;
+        }
+        if (argc == SHELL_MAX_ARGS) {
+            argv[0] = NULL;
+            return -1;
+        }
+
+        argv[argc++] = line;
+        while (*line != '\0' && *line != ' ') {
+            ++line;
+        }
+        if (*line == ' ') {
+            *line++ = '\0';
+        }
+    }
+    argv[argc] = NULL;
+    return argc;
+}
+
 void shell_run(void)
 {
     for (;;) {
@@ -58,7 +92,8 @@ void shell_run(void)
         ++char_count;
         shell_process_char(ch);
         if (line_ready) {
-            /* Command processing will be added before clearing the line. */
+            char *argv[SHELL_MAX_ARGS + 1];
+            last_argc = shell_parse_line(line_buffer, argv);
             shell_clear_line();
         }
     }
