@@ -78,6 +78,26 @@ The IRQ handler feeds one byte at a time to the private decoder. For ordinary co
 
 At the EOI breakpoint inspect `x/3ub &last_event` and `p *(unsigned int *)&event_count`. Skipped bytes leave the last event unchanged. In QEMU at 64 MiB, Shift+A produced four events. Right Ctrl, Up, Print Screen and Pause together produced 22 bytes and no events. Holding A with `sendkey a 1200` produced only make and break. QMP `input-send-event` supplied two more makes before release to test repeat detection independently of typematic timing. A temporary test with simulated port reads checked malformed sequences and error recovery.
 
+## Step 12.1.5. ASCII
+
+Designated indices in the US table start contiguous groups of Set 1 codes. The decoder limits the index to 0x01–0x58. C initializes unspecified entries to zero, meaning no character. At a breakpoint in `pic_send_eoi`, `x/ub &last_ascii` shows 97, 97, 0 for `1E 1E 9E`.
+
+QEMU with 64 MiB and QMP verified press, repeat and release for the following keys (30 events). The first six show the ASCII value on press, the rest yield zero.
+
+`a=97, 1=49, apostrophe=39, backslash=92, slash=47, spc=32, shift, ret, backspace, f12`
+
+## Step 12.1.6. Shift and Caps Lock
+
+Holding either left (0x2A) or right (0x36) Shift activates Shift. A fresh Caps Lock press (0x3A) toggles the mode. Repeats and releases preserve it. For letters, `shift != caps_lock` selects uppercase. With Shift held, the `shifted` table replaces digits and punctuation. Space stays unchanged. The driver does not control the keyboard LED.
+
+QEMU with 64 MiB, QMP and GDB verified all four combinations for A, both Shift keys together and individually, releasing left while holding right, Caps Lock repeat, 21 shifted symbols and space. With Shift and Caps Lock active at `pic_send_eoi`, the GDB command `set {unsigned int}&pause_pos = 1` simulated a Pause prefix. Pressing B incremented `error_count` without a new event. The driver cleared `key_down` and preserved Caps Lock. After releasing B and Shift, A yielded 65, then 97 after toggling Caps Lock off.
+
+## Step 12.1.7. Enter and Backspace
+
+In the `us` table main Enter (0x1C) produces `'\n'` (LF, 10) and Backspace (0x0E) produces `'\b'` (BS, 8). Releases (0x9C and 0x8E) yield zero. The driver does not move the cursor or erase text.
+
+In QEMU with 64 MiB, QMP sent two consecutive presses and a release for each key under all four Shift and Caps Lock combinations. At `pic_send_eoi` in GDB, `x/ub &last_ascii` showed 10, 10, 0 and 8, 8, 0 respectively. All 24 events passed. Keypad Enter bytes `E0 1C E0 9C` left `event_count`, `last_event` and `last_ascii` unchanged. A, 1, `=` and `]` also passed.
+
 ## References (English)
 
 - [OSDev, i8042 controller](https://wiki.osdev.org/%228042%22_PS/2_Controller)

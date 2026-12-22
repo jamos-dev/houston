@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 12.1.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 12.1.7. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -350,7 +350,9 @@ In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs on
 
 IRQ1 wakes the CPU. IDT[0x21] leads through `pic_stub_1` and `pic_handler()` to `keyboard_handler()`. It reads status at 0x64, consumes at most one byte at 0x60 when OBF is set and discards AUX or erroneous input. The dispatcher sends one master EOI. IRET restores IF and execution resumes after HLT. The [keyboard decision](decisions/ps2_keyboard.md) describes debugging and limits. Neither memory test build links the driver.
 
-At step 12.1.4 `keyboard_decode()` receives each accepted byte before the IRQ callback returns. The private `keyboard_event_t` stores the low seven bits in `scancode`, the inverse of bit 7 in `pressed` and a repeated make in `repeat`. The driver checks the old `key_down[128]` entry before updating it. A break clears that entry. Separate entries allow simultaneous keys. Extended keys are skipped. The driver retains only `last_event` and increments `event_count` on each emitted event. No character conversion, queue or screen echo is active.
+At step 12.1.4 `keyboard_decode()` receives each accepted byte before the IRQ callback returns. The private `keyboard_event_t` stores the low seven bits in `scancode`, the inverse of bit 7 in `pressed` and a repeated make in `repeat`. The driver checks the old `key_down[128]` entry before updating it. A break clears that entry. Separate entries allow simultaneous keys. Extended keys are skipped. The driver retains `last_event` and increments `event_count` on each emitted event.
+
+For each event, `keyboard_ascii()` returns an ASCII character on press or repeat and zero on release or for unmapped keys. Main Enter yields LF (10) and Backspace yields BS (8) regardless of Shift and Caps Lock. The decoder skips keypad Enter as an extended sequence. The driver tracks both Shift keys via `key_down`. Only a fresh Caps Lock press toggles `caps_lock`. Letters are uppercase when exactly one of Shift and Caps Lock is active. Only Shift affects digits and punctuation. Decoder resets preserve Caps Lock. In GDB, `last_ascii` corresponds to `last_event`. Skipped sequences leave both unchanged. There is no queue or echo yet.
 
 ## 9. Build system
 

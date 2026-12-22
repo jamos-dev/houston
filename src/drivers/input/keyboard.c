@@ -20,6 +20,9 @@
 #define SET1_BREAK    0x80u
 #define SET1_EXTENDED 0xE0u
 #define SET1_PAUSE    0xE1u
+#define SET1_LEFT_SHIFT  0x2Au
+#define SET1_RIGHT_SHIFT 0x36u
+#define SET1_CAPS_LOCK   0x3Au
 #define SET1_F12      0x58u
 
 typedef struct {
@@ -29,6 +32,7 @@ typedef struct {
 } keyboard_event_t;
 
 static bool key_down[128];
+static bool caps_lock; /* Latched mode survives decoder resets. */
 static bool extended;
 static unsigned pause_pos;
 
@@ -39,6 +43,7 @@ static volatile uint32_t error_count;
 static volatile uint8_t last_scancode;
 static volatile keyboard_event_t last_event;
 static volatile uint32_t event_count;
+static volatile char last_ascii;
 
 static void reset_decoder(void)
 {
@@ -96,6 +101,45 @@ static bool keyboard_decode(uint8_t data, keyboard_event_t *event)
     return true;
 }
 
+/* Only decoded events reach here, so scancode is in 1..SET1_F12. */
+static char keyboard_ascii(const keyboard_event_t *event)
+{
+    /* US main keyboard without modifiers. Unassigned entries are zero. */
+    static const char us[SET1_F12 + 1] = {
+        [0x02] = '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=',
+        [0x0E] = '\b',
+        [0x10] = 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']',
+        [0x1C] = '\n',
+        [0x1E] = 'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`',
+        [0x2B] = '\\', 'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/',
+        [0x39] = ' '
+    };
+
+    static const char shifted[SET1_F12 + 1] = {
+        [0x02] = '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+',
+        [0x1A] = '{', '}',
+        [0x27] = ':', '"', '~',
+        [0x2B] = '|',
+        [0x33] = '<', '>', '?'
+    };
+
+    if (!event->pressed) {
+        return '\0';
+    }
+
+    uint8_t code = event->scancode;
+    if (code == SET1_CAPS_LOCK && !event->repeat) {
+        caps_lock = !caps_lock;
+    }
+
+    bool shift = key_down[SET1_LEFT_SHIFT] || key_down[SET1_RIGHT_SHIFT];
+    char ch = us[code];
+    if (ch >= 'a' && ch <= 'z') {
+        return (shift != caps_lock) ? ch - 'a' + 'A' : ch;
+    }
+    return shift && shifted[code] ? shifted[code] : ch;
+}
+
 static void keyboard_handler(void)
 {
     ++irq_count;
@@ -122,6 +166,7 @@ static void keyboard_handler(void)
     keyboard_event_t event;
     if (keyboard_decode(data, &event)) {
         last_event = event;
+        last_ascii = keyboard_ascii(&event);
         ++event_count;
     }
 }
