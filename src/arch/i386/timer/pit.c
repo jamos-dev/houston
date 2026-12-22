@@ -14,6 +14,10 @@ void timer_handler(void) {
     tick_count++;
 }
 
+uint32_t pit_get_ticks(void) {
+    return tick_count;
+}
+
 /* Initialize PIT channel 0 for 100 Hz square wave.
  * Writes command byte (mode 3) then 16-bit divisor. */
 void pit_init(void) {

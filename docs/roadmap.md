@@ -19,7 +19,7 @@ The original section and milestone numbers are preserved. Individual assignments
 | Paging, recursive mapping, VMM and explicit release of empty tables | 10 |
 | Stage 7.7. Eight VMM integration tests with 32, 64 and 128 MiB | Verification of subsystems in sections 9–10 |
 
-QEMU tests verified hardware delivery of IRQ0 and mask control for all 16 PIC lines. Since 12.1.3 the standard kernel receives raw PS/2 bytes on IRQ1 with IF=1 and masks 0xFD/0xFF. Memory tests retain IF=0 and 0xFF/0xFF. Step 12.1.4 decodes ordinary Set 1 events and skips extended keys. Step 12.1.5 adds US ASCII conversion. Step 12.1.6 adds both Shift keys and Caps Lock. In step 12.1.7 main Enter and Backspace produce LF and BS. Step 12.1.8 adds a 255-character queue with reads at `IF=0`. Step 12.1.9 preserves IF and allows reads with `IF=1`.
+QEMU tests verified hardware delivery of IRQ0 and mask control for all 16 PIC lines. At step 12.1.3 masks 0xFD/0xFF enabled only IRQ1. Since step 13.2.3 the standard kernel enables IRQ0 and IRQ1 (0xFC/0xFF). Memory tests retain IF=0 and 0xFF/0xFF. Step 12.1.4 decodes ordinary Set 1 events and skips extended keys. Step 12.1.5 adds US ASCII conversion. Step 12.1.6 adds both Shift keys and Caps Lock. In step 12.1.7 main Enter and Backspace produce LF and BS. Step 12.1.8 adds a 255-character queue with reads at `IF=0`. Step 12.1.9 preserves IF and allows reads with `IF=1`.
 
 ### Structural refactoring
 
@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-At step 13.1.6.2 the shell displays a prompt and echoes input. The first built-in command, `help`, comes next (13.2).
+At step 13.2.3 the shell supports `help`, `clear` and `ticks`. The next command is `mem`.
 
 ---
 
@@ -565,9 +565,9 @@ QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milest
 ### 13.2. Commands
 
 Initial commands
-- [ ] `help`
-- [ ] `clear`
-- [ ] `ticks`
+- [x] 13.2.1. Command dispatch and `help`.
+- [x] 13.2.2. `clear`
+- [x] 13.2.3. `ticks`
 - [ ] `mem`
 - [ ] `reboot` (only after separate study and testing)
 - [ ] `halt`

@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 13.1.6.2. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 13.2.3. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -154,7 +154,7 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
 7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
-8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and, on success, runs `shell_init()` and `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0 and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
 ### Shell line buffer (13.1.1)
 
@@ -178,7 +178,7 @@ Enter (`'\n'`) sets `line_ready` even at zero length. The newline stays out of t
 
 ### Repeated input (13.1.4)
 
-The function `shell_clear_line()` sets `line_length = 0`, `line_buffer[0] = '\0'` and `line_ready = false`. Both `shell_init()` at startup and `shell_run()` after parsing each line call it. Bytes beyond the first zero may retain old values. The keyboard queue and diagnostic counters are preserved. Commands are not executed yet.
+The function `shell_clear_line()` sets `line_length = 0`, `line_buffer[0] = '\0'` and `line_ready = false`. Both `shell_init()` at startup and `shell_run()` after `shell_execute()` returns call it. Bytes beyond the first zero may retain old values. The keyboard queue and diagnostic counters are preserved.
 
 In GDB, `break shell_clear_line if *(unsigned char *)&line_ready` skips the initial reset. After parsing, `x/s` shows only the bytes up to the first zero. Before clearing, inspect `x/s &line_buffer`, `p *(unsigned *)&line_length` and `x/ub &line_ready`. Repeat after `finish`. Expect an empty string, length 0 and flag 0.
 
@@ -188,9 +188,9 @@ One QEMU boot with 64 MiB and QMP covered 10 lines including `help`, three conse
 
 After Enter and before clearing the line, `shell_run()` calls `static int shell_parse_line(char *line, char **argv)`. It skips spaces, stores each word's starting address in `argv` and replaces the first space after each word with `'\0'`. ASCII 0x20 is the only separator. Quotes and backslashes are ordinary characters. No heap allocation is needed.
 
-The local `argv` array contains 17 pointers. Up to 16 words include the command name in `argv[0]`. Success returns the word count with `argv[argc] == NULL`. Empty and space-only lines return 0. On finding a 17th word the function returns -1 and sets `argv[0] = NULL`. Ignore all other entries on error. Word pointers are valid only until the line is cleared. The temporary variable `last_argc` preserves the latest result for GDB.
+The local `argv` array contains 17 pointers. Up to 16 words include the command name in `argv[0]`. Success returns the word count with `argv[argc] == NULL`. Empty and space-only lines return 0. On finding a 17th word the function returns -1 and sets `argv[0] = NULL`. Ignore all other entries on error. Word pointers are valid only until the line is cleared.
 
-In GDB set `break *shell_parse_line`. At i386 cdecl entry save the array address with `set $args = *(char ***)($esp + 8)`. After `finish` inspect `p/d (int)$eax`. For `echo hello world` expect 3. The commands `x/s $args[0]`, `x/s $args[1]`, `x/s $args[2]` show the three words and `p $args[3]` shows a null pointer. After clearing use `p *(int *)&last_argc`.
+In GDB set `break *shell_parse_line`. At i386 cdecl entry save the array address with `set $args = *(char ***)($esp + 8)`. After `finish` inspect `p/d (int)$eax`. For `echo hello world` expect 3. The commands `x/s $args[0]`, `x/s $args[1]`, `x/s $args[2]` show the three words and `p $args[3]` shows a null pointer.
 
 In QEMU with 64 MiB, GDB and QMP verified 11 cases including a 127-character line, 16 and 17 words, and successful parsing of `mem` after overflow. A temporary isolated host test with AddressSanitizer and UndefinedBehaviorSanitizer checked 65 663 lines. It covered all space and letter patterns for lengths 0 through 15 and another 128 patterns of length 127.
 
@@ -202,9 +202,31 @@ In QEMU with 64 MiB, GDB compared `p *(unsigned *)&vga_cursor_pos` and `p (unsig
 
 ### Prompt and input echo (13.1.6.2)
 
-At startup `shell_run()` leaves a blank row after the boot messages. The `shell_print_prompt()` function prints `Houston> ` with a trailing space. The prompt stays outside `line_buffer`. After reading the queue, the shell enables IRQs and calls `shell_process_char()`. The editor sends a printable character to `vga_putchar()` only after appending it to the buffer. Backspace erases a screen character only when the line is nonempty. Enter advances the cursor to the next row, then the shell parses and clears the input and repeats the prompt. Commands are not executed yet.
+At startup `shell_run()` leaves a blank row after the boot messages. The `shell_print_prompt()` function prints `Houston> ` with a trailing space. The prompt stays outside `line_buffer`. After reading the queue, the shell enables IRQs and calls `shell_process_char()`. The editor sends a printable character to `vga_putchar()` only after appending it to the buffer. Backspace erases a screen character only when the line is nonempty. Enter advances the cursor to the next row, then the shell parses the line, handles the command, clears the buffer and repeats the prompt.
 
 In QEMU with 64 MiB, GDB and QMP checks covered video memory at `0xB8000`, the line buffer and both cursor positions. After 26 consecutive empty lines the bottom row had 71 cells left after the prompt. Character 71 triggered scrolling and Backspace moved the cursor from 1920 to 1919. After 127 characters an extra character left the screen unchanged. The prompt survived 128 Backspace presses.
+
+### Command dispatch and help (13.2.1)
+
+The `shell_run()` loop passes the parser result to `shell_execute(int argc, char **argv)` before clearing the line. For `argc < 0` the dispatcher prints `Too many arguments`. For `argc == 0` it returns immediately. Neither path reads the command name.
+
+The comparison `strncmp(argv[0], "help", sizeof("help"))` checks 5 bytes including the terminator. This prevents `helper` and `HELP` from matching `help`. The handler `shell_cmd_help(int argc)` lists available commands for `argc == 1` and prints `Usage: help` otherwise. For unknown commands the dispatcher passes the name to `printk()` through `%s`, so percent signs in the name appear literally.
+
+In QEMU with 64 MiB, GDB and QMP verified 23 input lines. Video memory checks covered empty lines, spaces, exact matching, `%s%x`, the boundary between 16 and 17 words and 10 consecutive `help` calls after an error. Error and drop counters stayed at zero. For debugging set `break *shell_execute`. At i386 cdecl entry `p *(int *)($esp + 4)` shows the word count or error code.
+
+### Clearing the screen (13.2.2)
+
+An exact match for `clear` calls `shell_cmd_clear(int argc)`. If `argc != 1`, the handler prints `Usage: clear` and returns. Otherwise [vga_clear()](../src/drivers/video/vga.c) fills 2000 VGA cells with spaces and returns both software and hardware cursors to position 0. The keyboard queue is preserved. The main loop then clears the input line and prints `Houston> ` once. Both cursors move to position 9.
+
+In QEMU with 64 MiB, GDB and QMP verified all 4000 bytes of video memory starting at `0xB8000` three times before the prompt appeared. Tests also covered the `help` listing, rejection of `clear abc`, unknown commands `CLEAR`, `clear123`, `clea` and editing after clearing.
+
+### The ticks command (13.2.3)
+
+In the standard build `pic_unmask_irq(0)` unmasks PIT channel 0 with IF clear. Once the shell enables interrupts, each delivered IRQ0 (vector 0x20) calls `timer_handler()`. The timer wakes the CPU from `HLT` even without input. The shell rechecks the queue and waits again if no character is available.
+
+The handler `shell_cmd_ticks(int argc)` checks for `argc == 1` and then reads a snapshot via `uint32_t pit_get_ticks(void)` and prints it with `Ticks: %u`. Extra arguments produce `Usage: ticks`. The counter tracks handled interrupts. Individual pulses may be missed during prolonged masking. The counter wraps from 0xFFFFFFFF to 0 at 100 Hz after about 497 days.
+
+In QEMU with 64 MiB the GDB command `monitor info pic` showed masks 0xFC/0xFF. With `-rtc clock=vm`, 10 seconds on the virtual clock at one-second resolution yielded 1000 ticks without spurious characters. Two calls to `ticks` showed 1026 and 1136. Before the increment in `timer_handler()`, GDB used `set {unsigned int}&tick_count = 0xfffffffe` to verify the transition through 0xFFFFFFFF to 0 and 1. The run handled 80 IRQ1 deliveries without errors or drops. Both memory test builds had IF=0, masks 0xFF/0xFF and a zero counter.
 
 ## 5. Physical memory and the PMM
 
@@ -400,7 +422,7 @@ At step 12.1.2 in QEMU at 32, 64 and 128 MiB, `info pic` showed IMR=0xFF and ISR
 
 ### PS/2 keyboard input
 
-In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, initializes the line and starts the shell loop. Masks are 0xFD/0xFF. IRQ0 remains masked.
+In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, initializes the line, unmasks IRQ0 and starts the shell loop. The masks are 0xFC/0xFF.
 
 IRQ1 wakes the CPU. IDT[0x21] leads through `pic_stub_1` and `pic_handler()` to `keyboard_handler()`. It reads status at 0x64, consumes at most one byte at 0x60 when OBF is set and discards AUX or erroneous input. The dispatcher sends one master EOI. IRET restores IF and the return address. On wakeup this points just past HLT. The [keyboard decision](decisions/ps2_keyboard.md) describes debugging and limits. Neither memory test build links the driver.
 

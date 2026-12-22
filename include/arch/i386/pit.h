@@ -29,6 +29,9 @@ void pit_init(void);
 /* Timer IRQ0 handler — called by PIC dispatcher */
 void timer_handler(void);
 
+/* Snapshot of delivered IRQ0 ticks, wrapping modulo 2^32. */
+uint32_t pit_get_ticks(void);
+
 /* Spin-wait delay in milliseconds */
 void pit_delay(uint32_t milliseconds);
 

@@ -84,6 +84,7 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     }
     printk("[PS/2] IRQ1 ready\n");
     shell_init();
+    pic_unmask_irq(0); /* PIT channel 0. Shell enables IF after setup. */
     shell_run();
 #endif
 

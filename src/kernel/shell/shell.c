@@ -1,7 +1,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "kernel/shell/shell.h"
+#include "kernel/console/printk.h"
+#include "lib/string.h"
 #include "arch/i386/cpu.h"
+#include "arch/i386/pit.h"
 #include "drivers/input/keyboard.h"
 #include "drivers/video/vga.h"
 
@@ -19,8 +22,6 @@ static bool line_ready;
 /* Count all input bytes, including those ignored by the line editor. */
 static volatile char last_char;
 static volatile uint32_t char_count;
-/* Temporary parser result for GDB until command dispatch is available. */
-static volatile int last_argc;
 
 static void shell_print_prompt(void)
 {
@@ -86,6 +87,61 @@ static int shell_parse_line(char *line, char **argv)
     return argc;
 }
 
+static void shell_cmd_help(int argc)
+{
+    if (argc != 1) {
+        printk("Usage: help\n");
+        return;
+    }
+
+    printk("Available commands:\n");
+    printk("  help  - Show available commands\n");
+    printk("  clear - Clear the screen\n");
+    printk("  ticks - Show system tick count\n");
+}
+
+static void shell_cmd_clear(int argc)
+{
+    if (argc != 1) {
+        printk("Usage: clear\n");
+        return;
+    }
+
+    vga_clear();
+}
+
+static void shell_cmd_ticks(int argc)
+{
+    if (argc != 1) {
+        printk("Usage: ticks\n");
+        return;
+    }
+
+    printk("Ticks: %u\n", pit_get_ticks());
+}
+
+static void shell_execute(int argc, char **argv)
+{
+    if (argc < 0) {
+        printk("Too many arguments\n");
+        return;
+    }
+    if (argc == 0) {
+        return;
+    }
+
+    /* Include the terminator so a prefix cannot match a command. */
+    if (strncmp(argv[0], "help", sizeof("help")) == 0) {
+        shell_cmd_help(argc);
+    } else if (strncmp(argv[0], "clear", sizeof("clear")) == 0) {
+        shell_cmd_clear(argc);
+    } else if (strncmp(argv[0], "ticks", sizeof("ticks")) == 0) {
+        shell_cmd_ticks(argc);
+    } else {
+        printk("Unknown command: %s\n", argv[0]);
+    }
+}
+
 void shell_run(void)
 {
     vga_putchar('\n');
@@ -107,7 +163,8 @@ void shell_run(void)
         shell_process_char(ch);
         if (line_ready) {
             char *argv[SHELL_MAX_ARGS + 1];
-            last_argc = shell_parse_line(line_buffer, argv);
+            int argc = shell_parse_line(line_buffer, argv);
+            shell_execute(argc, argv);
             shell_clear_line();
             shell_print_prompt();
         }

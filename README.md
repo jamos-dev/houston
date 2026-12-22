@@ -12,7 +12,7 @@ Trace a kernel from its first instruction to its first page mappings. Start with
 
 - VGA text output and kernel diagnostics.
 - Global and interrupt descriptor tables (GDT and IDT) with diagnostics for four CPU exceptions.
-- PIC and PIT initialization. QEMU checks covered timer IRQ0 delivery and masking on all 16 PIC lines. The standard build enables only keyboard IRQ1 (`IF=1`). Memory tests keep `IF=0`.
+- PIC and PIT initialization. QEMU checks covered timer IRQ0 delivery and masking on all 16 PIC lines. The standard build enables timer IRQ0 and keyboard IRQ1 (masks `0xFC/0xFF`). Memory tests keep `IF=0`.
 - Physical frame allocation based on the Multiboot memory map, virtual page mapping and unmapping, and explicit release of empty page tables.
 
 ## Architecture
@@ -44,15 +44,28 @@ This builds `build/houston.elf` and packages it in `build/houston.iso`. Use `mak
 qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 ```
 
-Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. After a successful boot the VGA display shows the lines below. The shell reads the keyboard queue and waits for an interrupt with `HLT` when the queue is empty. Typed characters appear after the `Houston> ` prompt. Backspace erases a character. Enter parses the line and prints the next prompt. Commands are not executed yet.
+Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. After a successful boot the VGA display shows the lines below. The shell reads the keyboard queue and waits for an interrupt with `HLT` when the queue is empty. Typed characters appear after the `Houston> ` prompt. Backspace erases a character. Type `help` and press Enter to list available commands.
 
 ```text
 [PAGING] Recursive mapping verified
 [HEAP] Mapped 16 pages
 [PS/2] IRQ1 ready
 
+Houston> help
+Available commands:
+  help  - Show available commands
+  clear - Clear the screen
+  ticks - Show system tick count
+Houston> test
+Unknown command: test
+Houston> help abc
+Usage: help
 Houston>
 ```
+
+Type `clear` to clear the screen. A new prompt appears in the top left corner. Typing `clear abc` prints `Usage: clear` without clearing the screen.
+
+Run `ticks` twice with a pause. The value in `Ticks: N` counts handled IRQ0 interrupts and increases by about 100 per second. The 32-bit counter wraps to zero. Extra arguments produce `Usage: ticks`.
 
 ## Testing
 
@@ -128,7 +141,7 @@ For heap tests, use `make debug HEAP_TESTS=1` and `gdb build/heap-tests/houston.
 
 ## Roadmap
 
-The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). The queue holds 255 characters. Reads through `keyboard_try_read()` preserve the original IF. The standard kernel initializes a 128-byte [shell line buffer](src/kernel/shell/shell.c). The `shell_run()` loop updates `last_char` and `char_count` for GDB. The shell accepts up to 127 printable ASCII characters. Backspace removes the last character. Enter completes even an empty line. The shell splits the line on spaces and clears it for further input. The limit of 16 words includes the command name. In GDB, `last_argc` shows the word count or −1 on overflow. Command execution and multitasking are planned. See the [development roadmap](docs/roadmap.md).
+The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). The queue holds 255 characters. Reads through `keyboard_try_read()` preserve the original IF. The standard kernel initializes a 128-byte [shell line buffer](src/kernel/shell/shell.c). The `shell_run()` loop updates `last_char` and `char_count` for GDB. The shell accepts up to 127 printable ASCII characters. Backspace removes the last character. Enter completes even an empty line. The shell splits the line on spaces, handles the command and clears the line. The limit of 16 words includes the command name. Exceeding the limit prints `Too many arguments`. The commands `help`, `clear` and `ticks` take no arguments. Names are case-sensitive. See the [development roadmap](docs/roadmap.md).
 
 ## License
 
