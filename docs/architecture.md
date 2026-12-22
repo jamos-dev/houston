@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 13.1.5. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 13.1.6.2. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -164,7 +164,7 @@ At step 13.1.1 in QEMU with 64 MiB, GDB set the length to 127 and the first byte
 
 ### Shell loop (13.1.2)
 
-On a single CPU, `shell_run()` executes CLI before calling `keyboard_try_read()`. The driver preserves the incoming `IF=0`. On a successful read the shell enables IRQs, stores the byte in `last_char` and increments `char_count`. These temporary variables expose input to GDB. The shell then calls `shell_process_char(ch)`. There is no echo yet.
+On a single CPU, `shell_run()` executes CLI before calling `keyboard_try_read()`. The driver preserves the incoming `IF=0`. On a successful read the shell enables IRQs, stores the byte in `last_char` and increments `char_count`. These temporary variables expose input to GDB. The shell then calls `shell_process_char(ch)`.
 
 When the queue is empty, [cpu_enable_and_halt()](../src/arch/i386/cpu/cpu.asm) executes adjacent `STI`, `HLT`, `RET` instructions. With `IF=0` on entry, the CPU defers maskable IRQ delivery through the instruction following STI. A pending IRQ1 therefore wakes the CPU. Enabling IRQs before the empty check and then sleeping without rechecking could let the handler enqueue a byte between the check and HLT. The shell checks the queue again after every wakeup.
 
@@ -193,6 +193,18 @@ The local `argv` array contains 17 pointers. Up to 16 words include the command 
 In GDB set `break *shell_parse_line`. At i386 cdecl entry save the array address with `set $args = *(char ***)($esp + 8)`. After `finish` inspect `p/d (int)$eax`. For `echo hello world` expect 3. The commands `x/s $args[0]`, `x/s $args[1]`, `x/s $args[2]` show the three words and `p $args[3]` shows a null pointer. After clearing use `p *(int *)&last_argc`.
 
 In QEMU with 64 MiB, GDB and QMP verified 11 cases including a 127-character line, 16 and 17 words, and successful parsing of `mem` after overflow. A temporary isolated host test with AddressSanitizer and UndefinedBehaviorSanitizer checked 65 663 lines. It covered all space and letter patterns for lengths 0 through 15 and another 128 patterns of length 127.
+
+### VGA screen boundaries (13.1.6.1)
+
+In 80 × 25 text mode, video memory starts at `0xB8000`. Each cell occupies 2 bytes. Valid cursor positions range from 0 to 1999. In the [VGA driver](../src/drivers/video/vga.c), `vga_putchar()` checks the position after processing each character. Writing the final cell or starting a new line on the bottom row advances past the screen. Then `vga_scroll()` shifts 24 rows up, clears the bottom row and sets `vga_cursor_pos` to 1920. Finally `vga_update_cursor()` writes the position to VGA registers through ports `0x3D4` and `0x3D5`.
+
+In QEMU with 64 MiB, GDB compared `p *(unsigned *)&vga_cursor_pos` and `p (unsigned)vga_get_cursor()`. Before the fix a bottom-right write yielded 2000 and 1999. Both now read 1920. The character moves to cell 1919, where Backspace erases it. Tests covered ordinary wrapping, carriage return, Backspace at the screen origin and 30 consecutive newlines. The 320 bytes immediately beyond the visible area remained unchanged during those newlines and the following Backspace. The driver does not track the start of shell input.
+
+### Prompt and input echo (13.1.6.2)
+
+At startup `shell_run()` leaves a blank row after the boot messages. The `shell_print_prompt()` function prints `Houston> ` with a trailing space. The prompt stays outside `line_buffer`. After reading the queue, the shell enables IRQs and calls `shell_process_char()`. The editor sends a printable character to `vga_putchar()` only after appending it to the buffer. Backspace erases a screen character only when the line is nonempty. Enter advances the cursor to the next row, then the shell parses and clears the input and repeats the prompt. Commands are not executed yet.
+
+In QEMU with 64 MiB, GDB and QMP checks covered video memory at `0xB8000`, the line buffer and both cursor positions. After 26 consecutive empty lines the bottom row had 71 cells left after the prompt. Character 71 triggered scrolling and Backspace moved the cursor from 1920 to 1919. After 127 characters an extra character left the screen unchanged. The prompt survived 128 Backspace presses.
 
 ## 5. Physical memory and the PMM
 

@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-At step 13.1.5 the shell parses lines of up to 127 characters. The first built-in command, `help`, comes next (13.2).
+At step 13.1.6.2 the shell displays a prompt and echoes input. The first built-in command, `help`, comes next (13.2).
 
 ---
 
@@ -559,6 +559,8 @@ QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milest
 - [x] 13.1.4. Clear the line after Enter for repeated input.
 - [x] 13.1.5. Split the line on spaces in place.
 - [x] Separate the command name and arguments (up to 16 words total).
+- [x] 13.1.6.1. Keep VGA cursor positions in sync across wrapping and scrolling.
+- [x] 13.1.6.2. Display the shell prompt and echo input, Enter and Backspace.
 
 ### 13.2. Commands
 

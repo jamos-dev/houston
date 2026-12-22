@@ -63,15 +63,15 @@ void vga_putchar(char c) {
         break;
 
     default:
-        if (vga_cursor_pos >= VGA_ROWS * VGA_COLS) {
-            vga_scroll();
-            vga_cursor_pos = (VGA_ROWS - 1) * VGA_COLS;
-        }
         vga[vga_cursor_pos] = ((uint16_t)VGA_COLOR_LIGHT_GRAY << 8) | (uint8_t)c;
         vga_cursor_pos += 1;
         break;
     }
 
+    /* Both a newline and a last-column write can advance past the screen. */
+    if (vga_cursor_pos >= VGA_ROWS * VGA_COLS) {
+        vga_scroll();
+    }
     vga_update_cursor();
 }
 
