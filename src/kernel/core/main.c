@@ -17,6 +17,8 @@
 #include "kernel/tests/vmm_test.h"
 #elif defined(HEAP_TESTS)
 #include "kernel/tests/heap_test.h"
+#else
+#include "drivers/input/keyboard.h"
 #endif
 
 void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
@@ -72,6 +74,15 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     if (!heap_run_tests()) {
         cpu_halt();
     }
+#endif
+
+#if !defined(VMM_TESTS) && !defined(HEAP_TESTS)
+    if (!keyboard_init()) {
+        printk("FATAL: Keyboard initialization failed\n");
+        cpu_halt();
+    }
+    printk("[PS/2] IRQ1 ready\n");
+    cpu_interrupts_enable();
 #endif
 
     /* Halt loop */

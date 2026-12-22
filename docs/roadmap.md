@@ -19,7 +19,7 @@ The original section and milestone numbers are preserved. Individual assignments
 | Paging, recursive mapping, VMM and explicit release of empty tables | 10 |
 | Stage 7.7. Eight VMM integration tests with 32, 64 and 128 MiB | Verification of subsystems in sections 9–10 |
 
-QEMU tests verified hardware delivery of IRQ0 and mask control for all 16 PIC lines. The standard configuration keeps IF=0.
+QEMU tests verified hardware delivery of IRQ0 and mask control for all 16 PIC lines. Since 12.1.3 the standard kernel receives raw PS/2 bytes on IRQ1 with IF=1 and masks 0xFD/0xFF. Memory tests retain IF=0 and 0xFF/0xFF. Step 12.1.4 decodes ordinary Set 1 events and skips extended keys.
 
 ### Structural refactoring
 
@@ -522,18 +522,15 @@ QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milest
 
 ### 12.1. Input
 
-- [ ] Study the PS/2 keyboard and controller in the detail needed for the project.
-- [ ] Handle IRQ1.
-- [ ] Read scan codes.
-- [ ] Study make and break codes.
-- [ ] Implement a simple scan code to character lookup table.
-- [ ] Support Shift.
-- [ ] Support Enter.
-- [ ] Support Backspace.
-- [ ] Support Caps Lock.
-- [ ] Implement an input buffer.
-- [ ] Ensure safe data exchange between the IRQ handler and the consumer.
-- [ ] Defer complex keyboard layout support.
+- [x] 12.1.1. Study the [PS/2 keyboard and i8042 controller](decisions/ps2_keyboard.md).
+- [x] 12.1.2. Prepare PIC masks and IF control for an isolated IRQ1 check.
+- [x] 12.1.3. Register the IRQ1 handler, check status and read scan codes.
+- [x] 12.1.4. Decode make, break, repeat and extended sequences.
+- [ ] 12.1.5. Add a US character table without complex layouts.
+- [ ] 12.1.6. Support Shift and Caps Lock.
+- [ ] 12.1.7. Support Enter and Backspace.
+- [ ] 12.1.8. Implement an input ring buffer.
+- [ ] 12.1.9. Ensure safe exchange between the IRQ handler and the consumer.
 
 ### 12.2. Verification
 

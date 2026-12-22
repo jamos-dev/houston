@@ -12,7 +12,7 @@ Trace a kernel from its first instruction to its first page mappings. Start with
 
 - VGA text output and kernel diagnostics.
 - Global and interrupt descriptor tables (GDT and IDT) with diagnostics for four CPU exceptions.
-- PIC and PIT initialization. QEMU checks covered timer IRQ0 delivery and masking on all 16 PIC lines. The standard build keeps maskable interrupts disabled (`IF=0`).
+- PIC and PIT initialization. QEMU checks covered timer IRQ0 delivery and masking on all 16 PIC lines. The standard build enables only keyboard IRQ1 (`IF=1`). Memory tests keep `IF=0`.
 - Physical frame allocation based on the Multiboot memory map, virtual page mapping and unmapping, and explicit release of empty page tables.
 
 ## Architecture
@@ -49,6 +49,7 @@ Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. Aft
 ```text
 [PAGING] Recursive mapping verified
 [HEAP] Mapped 16 pages
+[PS/2] IRQ1 ready
 ```
 
 ## Testing
@@ -125,7 +126,7 @@ For heap tests, use `make debug HEAP_TESTS=1` and `gdb build/heap-tests/houston.
 
 ## Roadmap
 
-The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. Keyboard input, a shell and multitasking are planned for later stages. See the [development roadmap](docs/roadmap.md).
+The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) records the latest byte without echoing keys. Character decoding, a shell and multitasking are planned for later stages. See the [development roadmap](docs/roadmap.md).
 
 ## License
 

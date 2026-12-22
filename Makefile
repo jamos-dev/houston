@@ -64,6 +64,8 @@ CFLAGS += -DVMM_TESTS
 C_SRCS += $(KERNEL_DIR)/tests/vmm_test.c
 OBJ_DIR := build/vmm-tests/obj
 KERNEL_ELF := build/vmm-tests/houston.elf
+else
+C_SRCS += $(DRIVER_DIR)/input/keyboard.c
 endif
 
 ASM_OBJS := $(patsubst $(SRC_DIR)/%.asm,$(OBJ_DIR)/%.o,$(ASM_SRCS))

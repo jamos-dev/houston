@@ -26,7 +26,9 @@
 /* IRQ handler function type */
 typedef void (*irq_handler_t)(void);
 
+/* Call with IF clear. Both functions leave all 16 IRQ lines masked. */
 void pic_init(void);
+void pic_mask_all(void);
 void pic_mask_irq(uint32_t irq);
 void pic_unmask_irq(uint32_t irq);
 void pic_handler(struct interrupt_frame *frame);

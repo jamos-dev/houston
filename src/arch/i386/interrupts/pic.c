@@ -65,9 +65,14 @@ void pic_handler(struct interrupt_frame *frame) {
     pic_send_eoi(irq);
 }
 
-void pic_init(void) {
+void pic_mask_all(void) {
+    /* Each set IMR bit masks one IRQ line. */
     outb(PIC1_DATA, 0xFF);
     outb(PIC2_DATA, 0xFF);
+}
+
+void pic_init(void) {
+    pic_mask_all();
 
     outb(PIC1_PORT, 0x11);
     io_wait();
@@ -89,8 +94,8 @@ void pic_init(void) {
     outb(PIC2_DATA, 0x01);
     io_wait();
 
-    outb(PIC1_DATA, 0x00);
-    outb(PIC2_DATA, 0x00);
+    /* Initialization resets the IMRs. Enable devices explicitly later. */
+    pic_mask_all();
 
     pic_register_handler(0, timer_handler);
 

@@ -1,0 +1,86 @@
+# PS/2 keyboard on the QEMU PC
+
+**English** · [Русский](../ru/decisions/ps2_keyboard.md)
+
+Design from 12.1.1. Step 12.1.2 implements PIC masking and IF control. The [current kernel](../architecture.md) receives raw bytes since 12.1.3. The [roadmap](../roadmap.md) separates IRQ preparation, byte capture and decoding.
+
+## First target
+
+Use the first port of QEMU's i8042-compatible controller with the firmware setup left intact. Start with a US layout and a Set 1 byte stream as observed below. A keyboard commonly sends Set 2 and the controller can translate it. The observed bytes do not prove the native set or the translation setting. Verify the stream on each supported boot path before relying on this assumption. If it differs, stop decoding and investigate setup separately.
+
+| Physical A key | Make (press or repeat) | Break (release) |
+|---|---|---|
+| Set 1 | 0x1E | 0x9E |
+| Set 2 | 0x1C | 0xF0 0x1C |
+
+A scan code identifies a key. The decoder chooses a character later. For ordinary Set 1 keys bit 7 marks release. Track both Shift keys separately, toggle Caps Lock once per press and use Shift XOR Caps Lock for letters. Handle Enter and Backspace as input events. Consume unsupported extended sequences without interpreting their suffixes as ordinary keys. In particular, 0xE0 and 0xE1 introduce multi-byte sequences. Print Screen and Pause need special handling.
+
+## Controller interface
+
+Use [inb and outb](../../include/arch/i386/io.h) implemented in [NASM](../../src/arch/i386/cpu/io.asm). For i386 cdecl the port and optional value arrive on the stack. DX selects the port, AL transfers the byte. EAX and EDX may change.
+
+| Port | Read | Write |
+|---|---|---|
+| 0x64 | Controller status | Controller command |
+| 0x60 | Consume one output byte | Command parameter or first device command/data |
+
+Buffer names are relative to the controller. Inspect status before reading data.
+
+| Status mask | Meaning and proposed action |
+|---|---|
+| 0x01 | OBF. Only read data if a byte is ready. |
+| 0x02 | IBF. Before a write wait for this bit to clear with a finite timeout outside IRQ context. |
+| 0x20 | AUX on QEMU, chipset dependent elsewhere. A second-port byte must never enter the keyboard decoder. |
+| 0x40 / 0x80 | Timeout / parity error. Consume an available bad byte, count the error and reset partial decoding state. |
+
+Controller command 0x20 reads its configuration via the data port. Command 0x60 expects a configuration byte next. Configuration bits 0, 4 and 6 respectively enable first-port IRQs, disable its clock and enable translation. These are separate from status bits. A keyboard command such as 0xF4 enables scanning. Replies such as 0xFA (ACK) and 0xFE (resend) share the data port. Avoid commands in the first driver. Any future command exchange needs one reader, bounded waits and reply tracking.
+
+## IRQ1 path and ownership
+
+1. With IF=0, `pic_init()` now leaves both PICs masked (0xFF/0xFF). Prepare state and install a void callback with `pic_register_handler(1, handler)`. Check pending controller data with a bounded startup drain before unmasking. For an isolated keyboard test, unmask only IRQ1 (0xFD/0xFF). This also masks PIT and the cascade. Decide separately when IRQ0 is needed. Enable IF only after registration and setup. Only the standard build unmasks IRQ1.
+2. With the keyboard scanning and first-port interrupts enabled, the controller signals IRQ1 when keyboard data arrives. The master PIC presents vector 32 + 1 = 33 (0x21) on interrupt acknowledge. A PIC mask controls one line. IF gates maskable interrupts at the CPU. Neither clears a pending byte.
+3. [IDT entry 33](../../src/arch/i386/interrupts/idt.c) is a 32-bit interrupt gate (0x8E). At unchanged Ring 0 the CPU pushes EFLAGS, CS and EIP on the current stack, clears IF and TF and transfers control to the gate target. No privilege stack switch or hardware error code occurs.
+4. [pic_stub_1](../../src/arch/i386/interrupts/irq_stubs.asm) pushes a dummy zero and vector 33. The common stub saves general registers with PUSHAD, clears DF, aligns the stack and passes the frame pointer to [pic_handler()](../../src/arch/i386/interrupts/pic.c). It subtracts the vector base and calls the registered handler without arguments.
+5. The handler samples status and consumes at most one available byte for this IRQ. Ignore an empty notification. Keep AUX out of the keyboard path. The initial target has no active mouse driver. A shared controller will need explicit routing. Avoid waiting, printing, heap operations and STI in the callback.
+6. The dispatcher sends exactly one EOI to the master even on an early callback return. Reading data consumes a byte. EOI ends PIC service. The stub restores the stack and registers, discards both synthetic words and executes IRET, restoring EIP, CS and EFLAGS including the saved IF.
+
+Plan a fixed ring with one IRQ producer and one foreground consumer. On overflow drop the newest event and count losses. Keep modifier state current even when output is dropped. On one CPU protect foreground updates by saving IF, disabling IRQs briefly and restoring the prior state in NASM. Avoid an empty-check/HLT race. The current `cpu_halt()` loops forever and cannot serve as the consumer. Full layouts, LEDs, mouse support and real-machine discovery are outside this first target.
+
+## Observation and later verification
+
+The measurements below predate 12.1.2. At 12.1.2 both PICs had IMR=0xFF. Since 12.1.3 do not read port 0x60 from the monitor while the driver is active. Rebuild the ISO with `make iso` before comparing.
+
+QEMU 10.0.13, one CPU, 64 MiB, existing build at step 12.1.1. Run from the repository root with the standard ISO or substitute `-kernel build/houston.elf` for the CD option.
+
+```sh
+qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1 -display none -monitor stdio -nic none
+```
+
+In the QEMU monitor after boot, inspect `info registers`, `info pic` and `info qtree`. Run `i /b 0x64`, then `sendkey a 500`. During the hold inspect status and read `i /b 0x60` if OBF is set. Repeat after release and check status again. Monitor reads consume input. Use only in a disposable guest without an active driver.
+
+Both boot paths showed EFL=0x46, HLT=1, status 0x1C → 0x1D → 0x1D → 0x1C and data 0x1E then 0x9E. During the hold the master reported IRR=0x03, IMR=0x00 and ISR=0x00. IRQ0 and IRQ1 were pending. IF was clear. This confirms data availability only. Step 12.1.3 checks delivery and EOI below. Key repeat, modifier state, malformed sequences and buffer saturation remain future checks. A software INT does not exercise controller delivery.
+
+## Step 12.1.3 verification
+
+The startup drain limit of 32 bytes bounds work on a stuck controller. It is a policy choice, not a hardware capacity. No commands are sent. An empty IRQ increments only `irq_count`. A consumed byte with AUX, timeout or parity status increments `error_count`. Other bytes update `last_scancode` and increment `scancode_count`. These volatile diagnostics are temporary. At 12.1.3 there was no queue, decoder or echo.
+
+Run `make debug` and `gdb build/houston.elf` in separate terminals. In GDB use `target remote :1234`, `break *pic_send_eoi` and `continue`. Press A in the running QEMU window. Inspect `p/x *(unsigned char *)&last_scancode`, `p *(unsigned int *)&irq_count` and `monitor info pic`. Continue for release. Avoid reading the data port directly.
+
+At 64 MiB GDB observed 12 IRQ1 events and 12 master EOI calls for A, B, Enter, Space, Backspace and left Shift. The byte pairs were 1E/9E, 30/B0, 1C/9C, 39/B9, 0E/8E and 2A/AA (hex). Master ISR changed from 0x02 to 0x00 and IF from 0 to 1 on return. No timer ticks or rejected bytes were recorded. ELF runs at 32, 64 and 128 MiB and a GRUB ISO run at 64 MiB received both A and B.
+
+## Step 12.1.4: Set 1 events
+
+The IRQ handler feeds one byte at a time to the private decoder. For ordinary codes in the numeric range 0x01–0x58, the sequence `1E 1E 9E` yields `(0x1E, 1, 0)`, `(0x1E, 1, 1)` and `(0x1E, 0, 0)` in field order `scancode, pressed, repeat`. A break is reported even if its make was missed. The range check is not a key map. No ASCII or modifier logic is active.
+
+- 0xE0 suppresses the next non-prefix byte. Repeated prefixes keep the decoder waiting. Print Screen make and break each consist of two such pairs. The embedded Shift bytes leave the real Shift state untouched.
+- 0xE1 starts matching Pause (`E1 1D 45 E1 9D C5`). A mismatch discards the offending byte unless it starts a new prefix. No event is produced for the sequence.
+- A malformed Pause, an out-of-range ordinary code or a keyboard parity/timeout error increments `error_count`. The driver calls `reset_decoder()` to clear both prefix state and all held keys because a release may have been lost. A held key can then look like a fresh press. AUX increments the rejection count without changing keyboard state. There is no prefix timeout. A truncated sequence may consume a following key.
+
+At the EOI breakpoint inspect `x/3ub &last_event` and `p *(unsigned int *)&event_count`. Skipped bytes leave the last event unchanged. In QEMU at 64 MiB, Shift+A produced four events. Right Ctrl, Up, Print Screen and Pause together produced 22 bytes and no events. Holding A with `sendkey a 1200` produced only make and break. QMP `input-send-event` supplied two more makes before release to test repeat detection independently of typematic timing. A temporary test with simulated port reads checked malformed sequences and error recovery.
+
+## References (English)
+
+- [OSDev, i8042 controller](https://wiki.osdev.org/%228042%22_PS/2_Controller)
+- [OSDev, PS/2 keyboard](https://wiki.osdev.org/PS/2_Keyboard)
+- [QEMU, i8042 model, upstream source](https://raw.githubusercontent.com/qemu/qemu/master/hw/input/pckbd.c)
+- [Intel 80386 Programmer's Reference Manual, section 9.6](https://www.scs.stanford.edu/05au-cs240c/lab/i386/s09_06.htm)

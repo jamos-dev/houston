@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel after F3 (kernel commit `891598d`). Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 12.1.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -57,6 +57,8 @@ houston/
 │   │       ├── pic.h
 │   │       └── pit.h
 │   ├── drivers/
+│   │   ├── input/
+│   │   │   └── keyboard.h
 │   │   └── video/
 │   │       └── vga.h
 │   ├── kernel/
@@ -100,6 +102,8 @@ houston/
     │       └── timer/
     │           └── pit.c
     ├── drivers/
+    │   ├── input/
+    │   │   └── keyboard.c
     │   └── video/
     │       └── vga.c
     ├── kernel/
@@ -146,7 +150,7 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
 7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
-8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Then `cpu_halt()` puts the CPU in a HLT loop. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and enables IF on success. Then `cpu_halt()` puts the CPU in a HLT loop. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
 ## 5. Physical memory and the PMM
 
@@ -328,7 +332,25 @@ All 10/10 F3 checks passed in QEMU with 64 MiB of RAM and one vCPU. The IRQ0 del
 
 The tests did not exercise hardware delivery of IRQ1–IRQ15, including the slave PIC lines, or reproduce actual spurious IRQ7 and IRQ15 events. F2.1 exercised the corresponding branches with software `INT` instructions and used GDB to simulate a set ISR bit for normal IRQ7 and IRQ15.
 
-The standard configuration keeps **IF=0** even though the master and slave masks are `0x00/0x00` after initialization. Before enabling IF permanently, decide which lines to allow. The kernel does not implement SMP or nested hardware interrupts. Kernel heap work can proceed with IF=0 under these constraints.
+### PIC masks and local IF control
+
+Since 12.1.2, call `pic_init()` with IF=0. It calls `pic_mask_all()` before and after the initialization commands because initialization resets the mask registers. Writing 0xFF to ports 0x21 and 0xA1 masks all 16 lines. VMM and heap tests keep IF=0 and masks 0xFF/0xFF. The standard kernel changes these after heap setup. Registering the PIT callback does not unmask IRQ0. Do not call `pit_delay()` while timer ticks cannot advance.
+
+The [CPU interface](../include/arch/i386/cpu.h) calls [NASM routines](../src/arch/i386/cpu/cpu.asm) in Ring 0 using i386 cdecl. Only `cpu_interrupts_save()` changes a general register, returning the PUSHFD image in EAX. It executes CLI after PUSHFD. Protection begins after CLI. An IRQ can still arrive between those instructions when IF was set.
+
+- `cpu_interrupts_disable()` executes CLI. `cpu_interrupts_enable()` executes STI. On a transition from IF=0 the following RET executes before maskable IRQ delivery.
+- `cpu_interrupts_restore(flags)` takes bit 9 (0x200) from the argument at [ESP+8] after PUSHFD. It modifies that bit in the current stack image, then uses POPFD. Arithmetic flags come from the current image. An IRQ can arrive before RET if POPFD enables IF. Restore nested snapshots in reverse order.
+- This protects one CPU from maskable IRQs only. Exceptions and NMIs remain possible. The kernel has no SMP support.
+
+At step 12.1.2 in QEMU at 32, 64 and 128 MiB, `info pic` showed IMR=0xFF and ISR=0x00 on both PICs. A temporary test enabled IF with all lines masked. After `sendkey a 200`, IRQ0 and IRQ1 were pending (master IRR=0x03) without delivery. GDB at 64 MiB showed EFLAGS changing from 0x212 to 0x12 across restore with argument 0x02. See the Intel 80386 reference for [STI](https://www.scs.stanford.edu/05au-cs240c/lab/i386/STI.htm) and [POPFD](https://www.scs.stanford.edu/05au-cs240c/lab/i386/POPF.htm) (English).
+
+### PS/2 keyboard input
+
+In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, executes STI and enters the HLT loop. Masks are 0xFD/0xFF. IRQ0 remains masked.
+
+IRQ1 wakes the CPU. IDT[0x21] leads through `pic_stub_1` and `pic_handler()` to `keyboard_handler()`. It reads status at 0x64, consumes at most one byte at 0x60 when OBF is set and discards AUX or erroneous input. The dispatcher sends one master EOI. IRET restores IF and execution resumes after HLT. The [keyboard decision](decisions/ps2_keyboard.md) describes debugging and limits. Neither memory test build links the driver.
+
+At step 12.1.4 `keyboard_decode()` receives each accepted byte before the IRQ callback returns. The private `keyboard_event_t` stores the low seven bits in `scancode`, the inverse of bit 7 in `pressed` and a repeated make in `repeat`. The driver checks the old `key_down[128]` entry before updating it. A break clears that entry. Separate entries allow simultaneous keys. Extended keys are skipped. The driver retains only `last_event` and increments `event_count` on each emitted event. No character conversion, queue or screen echo is active.
 
 ## 9. Build system
 
