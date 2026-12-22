@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 12.1.9. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 13.1.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -71,6 +71,8 @@ houston/
 │   │   │   ├── multiboot_memory.h
 │   │   │   ├── pmm.h
 │   │   │   └── vmm.h
+│   │   ├── shell/
+│   │   │   └── shell.h
 │   │   └── tests/
 │   │       ├── heap_test.h
 │   │       └── vmm_test.h
@@ -118,6 +120,8 @@ houston/
     │   │   ├── multiboot_memory.c
     │   │   ├── pmm.c
     │   │   └── vmm.c
+    │   ├── shell/
+    │   │   └── shell.c
     │   └── tests/
     │       ├── heap_test.c
     │       └── vmm_test.c
@@ -137,7 +141,7 @@ houston/
 
 Within `src/arch/i386/`, `boot/` contains startup code, `cpu/` handles the GDT, CPU halt and port I/O, and `interrupts/` covers the IDT, exceptions, diagnostics and PIC. The `memory/` directory implements hardware paging and `timer/` contains the PIT driver.
 
-The `src/kernel/` directory contains the startup sequence (`core/`), Multiboot data handling (`boot/`), `printk()` message formatting (`console/`), PMM, VMM and the heap (`memory/`) and integration tests (`tests/`). Text output uses the VGA driver in `src/drivers/video/`. The kernel implements its own string and memory operations in `src/lib/`.
+The `src/kernel/` directory contains the startup sequence (`core/`), Multiboot data handling (`boot/`), `printk()` message formatting (`console/`), PMM, VMM and the heap (`memory/`), the command line buffer (`shell/`) and integration tests (`tests/`). Text output uses the VGA driver in `src/drivers/video/`. The kernel implements its own string and memory operations in `src/lib/`.
 
 All project headers share one search root, `-Iinclude`. For example, `src/arch/i386/memory/paging.c` includes `"arch/i386/paging.h"`. Architecture interfaces share the flat `include/arch/i386/` directory. Kernel and driver headers are grouped by subsystem. Compiler headers such as `<stdint.h>` are included separately.
 
@@ -150,7 +154,35 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
 7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
-8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and enables IF on success. Then `cpu_halt()` puts the CPU in a HLT loop. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and, on success, runs `shell_init()` and `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+
+### Shell line buffer (13.1.1)
+
+In the standard build [shell_init()](../src/kernel/shell/shell.c) sets `line_length = 0` and `line_buffer[0] = '\0'`. The static array holds 128 bytes including the terminating zero. A line of up to 127 bytes must satisfy `line_length < SHELL_LINE_SIZE` and `line_buffer[line_length] == '\0'`. The length and first zero define an empty string, so the remaining bytes need no clearing. The IRQ1 queue stays separate. Memory test builds omit the shell module.
+
+At step 13.1.1 in QEMU with 64 MiB, GDB set the length to 127 and the first byte to X (88) at entry to `shell_init()`. At `cpu_halt()`, both `p *(unsigned *)&line_length` and `x/ub &line_buffer` returned zero. Pressing and releasing A, B, C produced six IRQ1 deliveries and bytes 97, 98, 99 in the keyboard queue. The line stayed empty.
+
+### Shell loop (13.1.2)
+
+On a single CPU, `shell_run()` executes CLI before calling `keyboard_try_read()`. The driver preserves the incoming `IF=0`. On a successful read the shell enables IRQs, stores the byte in `last_char` and increments `char_count`. These temporary variables expose input to GDB. The shell then calls `shell_process_char(ch)`. There is no echo yet.
+
+When the queue is empty, [cpu_enable_and_halt()](../src/arch/i386/cpu/cpu.asm) executes adjacent `STI`, `HLT`, `RET` instructions. With `IF=0` on entry, the CPU defers maskable IRQ delivery through the instruction following STI. A pending IRQ1 therefore wakes the CPU. Enabling IRQs before the empty check and then sleeping without rechecking could let the handler enqueue a byte between the check and HLT. The shell checks the queue again after every wakeup.
+
+QEMU with 64 MiB reported `HLT=1` while idle. After A, B, C, Enter and Backspace, checks at entry to `cpu_enable_and_halt()` confirmed `head=tail=5`, `char_count=5` and `last_char=8`. In GDB use `p *(unsigned *)&char_count` and `x/ub &last_char`. On a separate test ISO a wrapper waited for OBF on port 0x64 after the empty check with `IF=0`. One X press without a release produced byte 120 via a single IRQ1.
+
+### Line editing (13.1.3)
+
+The `shell_init()` function clears `line_ready`. While the flag is clear, `shell_process_char()` appends ASCII bytes from 0x20 through 0x7E inclusive if the length is below 127. Backspace (`'\b'`) removes the last character of a nonempty line. After appending or deleting, the function writes `'\0'` at the new `line_length` index. Backspace and Enter still work when the buffer is full. Other control characters are ignored.
+
+Enter (`'\n'`) sets `line_ready` even at zero length. The newline stays out of the buffer. In QEMU with 64 MiB, step 13.1.3 covered an empty line, editing `help` and the length limit. Attempting to append the 128th character preserved the line and its terminator. Backspace made room for a space.
+
+### Repeated input (13.1.4)
+
+The function `shell_clear_line()` sets `line_length = 0`, `line_buffer[0] = '\0'` and `line_ready = false`. Both `shell_init()` at startup and `shell_run()` immediately after each completed line call it. Bytes beyond the first zero may retain old values. The keyboard queue and diagnostic counters are preserved. Command parsing and execution are still pending.
+
+In GDB, `break shell_clear_line if *(unsigned char *)&line_ready` skips the initial reset. Before clearing, inspect `x/s &line_buffer`, `p *(unsigned *)&line_length` and `x/ub &line_ready`. Repeat after `finish`. Expect an empty string, length 0 and flag 0.
+
+One QEMU boot with 64 MiB and QMP covered 10 lines including `help`, three consecutive empty lines, Backspace after clearing and a 127-character line immediately followed by `z`. From 294 Set 1 bytes the shell received 147 characters including Enter and Backspace. Final checks showed `head == tail`, `error_count = 0` and `dropped_count = 0`.
 
 ## 5. Physical memory and the PMM
 
@@ -346,9 +378,9 @@ At step 12.1.2 in QEMU at 32, 64 and 128 MiB, `info pic` showed IMR=0xFF and ISR
 
 ### PS/2 keyboard input
 
-In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, executes STI and enters the HLT loop. Masks are 0xFD/0xFF. IRQ0 remains masked.
+In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, initializes the line and starts the shell loop. Masks are 0xFD/0xFF. IRQ0 remains masked.
 
-IRQ1 wakes the CPU. IDT[0x21] leads through `pic_stub_1` and `pic_handler()` to `keyboard_handler()`. It reads status at 0x64, consumes at most one byte at 0x60 when OBF is set and discards AUX or erroneous input. The dispatcher sends one master EOI. IRET restores IF and execution resumes after HLT. The [keyboard decision](decisions/ps2_keyboard.md) describes debugging and limits. Neither memory test build links the driver.
+IRQ1 wakes the CPU. IDT[0x21] leads through `pic_stub_1` and `pic_handler()` to `keyboard_handler()`. It reads status at 0x64, consumes at most one byte at 0x60 when OBF is set and discards AUX or erroneous input. The dispatcher sends one master EOI. IRET restores IF and the return address. On wakeup this points just past HLT. The [keyboard decision](decisions/ps2_keyboard.md) describes debugging and limits. Neither memory test build links the driver.
 
 At step 12.1.4 `keyboard_decode()` receives each accepted byte before the IRQ callback returns. The private `keyboard_event_t` stores the low seven bits in `scancode`, the inverse of bit 7 in `pressed` and a repeated make in `repeat`. The driver checks the old `key_down[128]` entry before updating it. A break clears that entry. Separate entries allow simultaneous keys. Extended keys are skipped. The driver retains `last_event` and increments `event_count` on each emitted event.
 
@@ -356,7 +388,7 @@ For each event, `keyboard_ascii()` returns an ASCII character on press or repeat
 
 The IRQ1 handler passes nonzero characters to `enqueue_char()`. The static array `input_buffer[256]` stores up to 255 characters in arrival order. On overflow the driver drops the new character and increments `dropped_count`.
 
-The function `bool keyboard_try_read(char *out)` preserves the original IF. For a non-null pointer it calls `cpu_interrupts_save()` before checking the queue and `cpu_interrupts_restore()` after reading or finding the queue empty. On a single CPU this prevents IRQ1 from interrupting the critical section. It removes the oldest character without waiting. An empty queue or null pointer returns `false` with no changes. There is no regular consumer or screen echo yet.
+The function `bool keyboard_try_read(char *out)` preserves the original IF. For a non-null pointer it calls `cpu_interrupts_save()` before checking the queue and `cpu_interrupts_restore()` after reading or finding the queue empty. On a single CPU this prevents IRQ1 from interrupting the critical section. It removes the oldest character without waiting. An empty queue or null pointer returns `false` with no changes. The queue is read by `shell_run()`.
 
 ## 9. Build system
 

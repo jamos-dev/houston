@@ -4,6 +4,7 @@
 EFLAGS_IF equ 1 << 9
 
 global cpu_interrupts_enable
+global cpu_enable_and_halt
 global cpu_interrupts_disable
 global cpu_interrupts_save
 global cpu_interrupts_restore
@@ -20,6 +21,14 @@ cpu_halt:
 ; When IF was clear, the STI interrupt shadow covers RET.
 cpu_interrupts_enable:
     sti
+    ret
+
+; void cpu_enable_and_halt(void)
+; Enter with IF clear. STI delays maskable IRQ delivery through HLT.
+; Keep these instructions adjacent so a pending IRQ wakes the CPU.
+cpu_enable_and_halt:
+    sti
+    hlt
     ret
 
 ; void cpu_interrupts_disable(void)

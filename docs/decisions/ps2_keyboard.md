@@ -100,7 +100,7 @@ In QEMU with 64 MiB, QMP sent two consecutive presses and a release for each key
 
 ## Step 12.1.8. Ring buffer
 
-Index `head` marks the next write and `tail` the oldest character. Both start at zero. The queue is empty when `head == tail`. If `(head + 1) % 256 == tail`, writing would fill the last free slot and make the indices equal. The driver therefore drops the new character and increments `dropped_count`. The standard kernel has no consumer yet, so all new characters are lost after 255 characters. Decoder resets preserve the queue.
+Index `head` marks the next write and `tail` the oldest character. Both start at zero. The queue is empty when `head == tail`. If `(head + 1) % 256 == tail`, writing would fill the last free slot and make the indices equal. The driver therefore drops the new character and increments `dropped_count`. At step 12.1.8 the standard kernel had no consumer, so all new characters were lost after 255 characters. Decoder resets preserve the queue.
 
 In QEMU with 64 MiB, QMP sent Shift+A, a B press and repeat, Enter, Backspace and F12 with releases. At `pic_send_eoi` in GDB, `x/5ub &input_buffer` showed 65, 98, 98, 10, 8. With `IF=0`, five calls to `keyboard_try_read` returned those bytes in order. The sixth returned `false` and preserved the output byte. The function leaves IF unchanged. See step 12.1.9 for reads with interrupts enabled.
 
@@ -114,7 +114,7 @@ A temporary test ISO in QEMU (64 MiB, GDB and QMP) checked successful reads, an 
 
 ## 12.2. Integration verification
 
-Commit `0517a71` was tested with the standard ISO booted through GRUB in QEMU i386 with one CPU and 64 MiB. A temporary QMP script sent events via `input-send-event`. After IRQ return the GDB script called `keyboard_try_read()` and compared each byte against the expected value. The standard kernel still has no input consumer.
+Commit `0517a71` was tested with the standard ISO booted through GRUB in QEMU i386 with one CPU and 64 MiB. A temporary QMP script sent events via `input-send-event`. After IRQ return the GDB script called `keyboard_try_read()` and compared each byte against the expected value. That commit had no regular input consumer. Since step 13.1.2 the [shell loop](../architecture.md) reads the queue.
 
 | Check | Result |
 |---|---|

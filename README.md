@@ -44,7 +44,7 @@ This builds `build/houston.elf` and packages it in `build/houston.iso`. Use `mak
 qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 ```
 
-Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. After a successful boot the VGA display shows the lines below. The CPU then enters a `HLT` loop, so the screen stays still.
+Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. After a successful boot the VGA display shows the lines below. The shell reads the keyboard queue and waits for an interrupt with `HLT` when the queue is empty. Input is not echoed yet.
 
 ```text
 [PAGING] Recursive mapping verified
@@ -126,7 +126,7 @@ For heap tests, use `make debug HEAP_TESTS=1` and `gdb build/heap-tests/houston.
 
 ## Roadmap
 
-The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). The queue holds 255 characters. Reads through `keyboard_try_read()` preserve the original IF. The standard kernel has no consumer yet. Echo, a shell and multitasking are planned. See the [development roadmap](docs/roadmap.md).
+The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). The queue holds 255 characters. Reads through `keyboard_try_read()` preserve the original IF. The standard kernel initializes a 128-byte [shell line buffer](src/kernel/shell/shell.c). The `shell_run()` loop updates `last_char` and `char_count` for GDB. The shell accepts up to 127 printable ASCII characters. Backspace removes the last character. Enter completes even an empty line. The shell immediately clears the line for further input and leaves the keyboard queue intact. Echoing input, executing commands and multitasking are planned. See the [development roadmap](docs/roadmap.md).
 
 ## License
 

@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 12 is accepted. The next step is the shell line buffer (13.1).
+At step 13.1.4 the shell accepts lines of up to 127 characters and clears each line after Enter. A simple command parser comes next.
 
 ---
 
@@ -552,11 +552,11 @@ QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milest
 
 ### 13.1. Command input
 
-- [ ] Create a line buffer.
-- [ ] Read input through the keyboard subsystem.
-- [ ] Handle Enter and Backspace.
-- [ ] Enforce a length limit.
-- [ ] Clear the buffer.
+- [x] 13.1.1. Create and initialize a 128-byte line buffer.
+- [x] 13.1.2. Read input through the keyboard subsystem.
+- [x] 13.1.3. Build a line and handle Enter and Backspace.
+- [x] Limit the line to 127 printable ASCII characters.
+- [x] 13.1.4. Clear the line after Enter for repeated input.
 - [ ] Implement a simple parser.
 - [ ] Separate commands from arguments with minimal parsing.
 

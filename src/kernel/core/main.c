@@ -19,6 +19,7 @@
 #include "kernel/tests/heap_test.h"
 #else
 #include "drivers/input/keyboard.h"
+#include "kernel/shell/shell.h"
 #endif
 
 void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
@@ -82,7 +83,8 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
         cpu_halt();
     }
     printk("[PS/2] IRQ1 ready\n");
-    cpu_interrupts_enable();
+    shell_init();
+    shell_run();
 #endif
 
     /* Halt loop */
