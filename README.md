@@ -56,6 +56,7 @@ Available commands:
   help  - Show available commands
   clear - Clear the screen
   ticks - Show system tick count
+  mem   - Show memory statistics
 Houston> test
 Unknown command: test
 Houston> help abc
@@ -66,6 +67,8 @@ Houston>
 Type `clear` to clear the screen. A new prompt appears in the top left corner. Typing `clear abc` prints `Usage: clear` without clearing the screen.
 
 Run `ticks` twice with a pause. The value in `Ticks: N` counts handled IRQ0 interrupts and increases by about 100 per second. The 32-bit counter wraps to zero. Extra arguments produce `Usage: ticks`.
+
+Run `mem` to see free physical frames, their size in KiB and heap statistics in bytes. The `Bitmap capacity` field covers the 4 GiB address space regardless of installed RAM. The `Used/unavailable` count includes allocated, reserved and unavailable frames. The PMM already accounts for the heap.
 
 ## Testing
 
@@ -87,17 +90,18 @@ A successful run ends with these lines. On the first failure the suite reports `
 
 The test ELF lives in `build/vmm-tests/houston.elf`. All three builds write the same ISO. Run `make iso` to restore the standard image. Switching builds requires no cleanup. `make clean` removes the entire `build/` directory.
 
-Run the 12 heap tests separately. Make rejects combining `HEAP_TESTS=1` and `VMM_TESTS=1`.
+Run the 13 heap tests separately. Make rejects combining `HEAP_TESTS=1` and `VMM_TESTS=1`.
 
 ```bash
 make iso HEAP_TESTS=1
 qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 ```
 
-Tests 1 and 9 deliberately trigger diagnostics for repeated initialization and invalid frees. Check the final VGA lines.
+Test 13 checks `heap_get_stats()` during allocation, fragmentation, coalescing and exhaustion. Tests 1 and 9 deliberately trigger diagnostics for repeated initialization and invalid frees. Check the final VGA lines.
 
 ```text
-[HEAP TEST] Passed: 12/12
+[HEAP TEST] 13. Heap statistics: PASS
+[HEAP TEST] Passed: 13/13
 [HEAP TEST] Frame leak: 0
 [HEAP TEST] SUCCESS
 ```
@@ -141,7 +145,7 @@ For heap tests, use `make debug HEAP_TESTS=1` and `gdb build/heap-tests/houston.
 
 ## Roadmap
 
-The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). The queue holds 255 characters. Reads through `keyboard_try_read()` preserve the original IF. The standard kernel initializes a 128-byte [shell line buffer](src/kernel/shell/shell.c). The `shell_run()` loop updates `last_char` and `char_count` for GDB. The shell accepts up to 127 printable ASCII characters. Backspace removes the last character. Enter completes even an empty line. The shell splits the line on spaces, handles the command and clears the line. The limit of 16 words includes the command name. Exceeding the limit prints `Too many arguments`. The commands `help`, `clear` and `ticks` take no arguments. Names are case-sensitive. See the [development roadmap](docs/roadmap.md).
+The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). The queue holds 255 characters. Reads through `keyboard_try_read()` preserve the original IF. The standard kernel initializes a 128-byte [shell line buffer](src/kernel/shell/shell.c). The `shell_run()` loop updates `last_char` and `char_count` for GDB. The shell accepts up to 127 printable ASCII characters. Backspace removes the last character. Enter completes even an empty line. The shell splits the line on spaces, handles the command and clears the line. The limit of 16 words includes the command name. Exceeding the limit prints `Too many arguments`. The commands `help`, `clear`, `ticks` and `mem` take no arguments. Names are case-sensitive. See the [development roadmap](docs/roadmap.md).
 
 ## License
 

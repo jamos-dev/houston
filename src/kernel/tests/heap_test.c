@@ -239,6 +239,47 @@ static bool test_stress(void)
            stress_pass(11, 2017);
 }
 
+static bool check_stats(size_t used, size_t blocks, size_t free_blocks)
+{
+    heap_stats_t stats;
+    CHECK(heap_get_stats(&stats));
+    CHECK(stats.total_bytes == HEAP_BYTES);
+    CHECK(stats.used_bytes == used);
+    CHECK(stats.block_count == blocks);
+    CHECK(stats.free_block_count == free_blocks);
+    CHECK(stats.metadata_bytes == blocks * HEADER_BYTES);
+    CHECK(stats.free_bytes == HEAP_BYTES - used - blocks * HEADER_BYTES);
+    CHECK(stats.total_bytes == stats.used_bytes + stats.free_bytes + stats.metadata_bytes);
+    return true;
+}
+
+static bool test_stats(void)
+{
+    CHECK(!heap_get_stats(NULL));
+    CHECK(check_stats(0, 1, 1));
+
+    void *a = kmalloc(1);
+    CHECK(a);
+    CHECK(check_stats(8, 2, 1));
+    uint8_t *b = kmalloc(9);
+    CHECK(b);
+    b[8] = 42;
+    CHECK(check_stats(24, 3, 1));
+    kfree(a);
+    CHECK(check_stats(16, 3, 2));
+    CHECK(b[8] == 42);
+    kfree(b);
+    CHECK(check_stats(0, 1, 1));
+
+    /* Eight bytes cannot form a separate block. */
+    void *full = kmalloc(MAX_PAYLOAD - 8);
+    CHECK(full);
+    CHECK(check_stats(MAX_PAYLOAD, 1, 0));
+    CHECK(!kmalloc(1));
+    kfree(full);
+    return check_stats(0, 1, 1);
+}
+
 bool heap_run_tests(void)
 {
     static const struct {
@@ -256,7 +297,8 @@ bool heap_run_tests(void)
         {"Invalid pointers", test_invalid_pointers},
         {"Heap exhaustion", test_exhaustion},
         {"Fragmentation", test_fragmentation},
-        {"Stress test", test_stress}
+        {"Stress test", test_stress},
+        {"Heap statistics", test_stats}
     };
     const unsigned count = sizeof(tests) / sizeof(tests[0]);
     const uint32_t free_before = pmm_get_free_frames();

@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-At step 13.2.3 the shell supports `help`, `clear` and `ticks`. The next command is `mem`.
+At step 13.2.4.2 the `mem` command displays PMM and heap statistics. The next step is to study reset mechanisms before implementing `reboot`.
 
 ---
 
@@ -568,7 +568,8 @@ Initial commands
 - [x] 13.2.1. Command dispatch and `help`.
 - [x] 13.2.2. `clear`
 - [x] 13.2.3. `ticks`
-- [ ] `mem`
+- [x] 13.2.4.1. Implement and test `heap_get_stats()`.
+- [x] 13.2.4.2. `mem`
 - [ ] `reboot` (only after separate study and testing)
 - [ ] `halt`
 

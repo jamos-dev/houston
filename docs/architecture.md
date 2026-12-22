@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 13.2.3. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 13.2.4.2. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -228,6 +228,20 @@ The handler `shell_cmd_ticks(int argc)` checks for `argc == 1` and then reads a 
 
 In QEMU with 64 MiB the GDB command `monitor info pic` showed masks 0xFC/0xFF. With `-rtc clock=vm`, 10 seconds on the virtual clock at one-second resolution yielded 1000 ticks without spurious characters. Two calls to `ticks` showed 1026 and 1136. Before the increment in `timer_handler()`, GDB used `set {unsigned int}&tick_count = 0xfffffffe` to verify the transition through 0xFFFFFFFF to 0 and 1. The run handled 80 IRQ1 deliveries without errors or drops. Both memory test builds had IF=0, masks 0xFF/0xFF and a zero counter.
 
+### The mem command (13.2.4.2)
+
+The handler `shell_cmd_mem(int argc)` accepts only the command name. Extra arguments produce `Usage: mem`. Between `cpu_interrupts_save()` and `cpu_interrupts_restore()` it reads three PMM counters and calls `heap_get_stats()`. It restores IF before printing the report. If heap statistics are unavailable, the PMM section still appears and the heap section shows `Statistics unavailable`.
+
+The `Bitmap capacity` field covers 1048576 frames of 4096 bytes each across the entire 32-bit address space. The sum of `Used/unavailable` and `Free frames` equals this capacity. Free memory in KiB is calculated as `free_frames * (PMM_PAGE_SIZE / 1024u)` to avoid overflow from an intermediate byte count. Free heap space lies inside physical frames already allocated by the PMM.
+
+| QEMU, MiB | Used or unavailable frames | Free frames | Free KiB |
+|---|---:|---:|---:|
+| 32 | 1040769 | 7807 | 31228 |
+| 64 | 1032577 | 15999 | 63996 |
+| 128 | 1016193 | 32383 | 129532 |
+
+These results apply to the tested image. GDB checks compared VGA output with the union of the PMM bitmaps and the heap block headers. Repeated calls preserved both bitmaps and all 65536 heap bytes. At 64 MiB, `kmalloc(9)` yielded 16 used bytes, 65504 free bytes and 16 header bytes. After `kfree()` the free payload returned to 65528 bytes. Clearing `heap_ready` in the test VM verified failure handling and restoring the flag verified recovery.
+
 ## 5. Physical memory and the PMM
 
 The [physical memory manager](../src/kernel/memory/pmm.c) manages 4096-byte frames. The [parser](../src/kernel/memory/multiboot_memory.c) reads variable-length Multiboot memory map entries, validates their boundaries, clips ranges at 4 GiB and separates usable RAM from reserved regions. It uses 64-bit values to compute exclusive upper bounds.
@@ -372,6 +386,23 @@ The 65528-byte request limit is checked before rounding. The walk compares each 
 
 On detected corruption, `kmalloc()` and `kfree()` leave every heap byte unchanged. After coalescing, a repeated free of an absorbed block produces `Not a block start in kfree`, while the surviving free block start produces `Double free`.
 
+### Heap statistics (13.2.4.1)
+
+Call [`bool heap_get_stats(heap_stats_t *stats)`](../include/kernel/memory/heap.h) with `IF=0` outside interrupt handlers. Pass a writable structure, for example a local variable. On `NULL`, before initialization or if `heap_validate()` fails, the function returns `false` and leaves the output unchanged. As with the allocator, all initialized heap pages must remain mapped.
+
+After validation the function walks the blocks again and copies the accumulated values to `*stats`. It allocates no heap memory. Runtime is proportional to the block count. The layout must remain stable across both passes.
+
+| Field | Meaning |
+|---|---|
+| `total_bytes` | All 65536 mapped heap bytes |
+| `used_bytes` | Allocated capacity excluding headers, including alignment padding and unsplit tails |
+| `free_bytes` | Sum of free payloads excluding headers. Fragmentation can prevent a single request of this size |
+| `metadata_bytes` | 8 bytes per block header |
+| `block_count` | All blocks |
+| `free_block_count` | Free blocks |
+
+The invariant `total_bytes == used_bytes + free_bytes + metadata_bytes` also holds for an empty heap. One free block provides 65528 payload bytes. After `kmalloc(1)`, 8 bytes are used, 65512 are free and two headers occupy 16 bytes.
+
 ## 8. Exceptions and hardware interrupts
 
 The GDT defines flat Ring 0 code (selector `0x08`) and data (`0x10`) segments. `gdt_load()` loads GDTR, updates the segment registers and performs a far jump to reload CS. The IDT associates vectors with entry points. `idt_load()` loads IDTR.
@@ -469,9 +500,11 @@ See the [README](../README.md) for run commands. At stage 7.7 the suite passed i
 
 ### Kernel heap
 
-The [12 heap tests](../src/kernel/tests/heap_test.c) run only with `HEAP_TESTS=1`, which excludes `VMM_TESTS=1`. Tests 1–6 cover initial state, allocation, alignment, splitting, first fit and all four neighbor combinations. Tests 7–11 check cross-page data, size limits, invalid pointers, exhaustion and fragmentation. Test 12 allocates 4096 one-byte objects per pass and frees them in forward, reverse and permuted order. It derives addresses from verified 16-byte spacing to avoid a large stack array.
+The [13 heap tests](../src/kernel/tests/heap_test.c) run only with `HEAP_TESTS=1`, which excludes `VMM_TESTS=1`. Tests 1–6 cover initial state, allocation, alignment, splitting, first fit and all four neighbor combinations. Tests 7–11 check cross-page data, size limits, invalid pointers, exhaustion and fragmentation. Test 12 allocates 4096 one-byte objects per pass and frees them in forward, reverse and permuted order. It derives addresses from verified 16-byte spacing to avoid a large stack array.
 
 After each test, the test-only `heap_test_is_empty()` validates the layout and checks for one free block. The runner allocates and releases 65528 bytes, checks the empty heap again and compares both PMM counters to their initial values. Failure stops the suite. At step 11.2 QEMU passed 12/12 with 32, 64 and 128 MiB and one CPU, including a GRUB ISO check at 64 MiB.
+
+Test 13 checks all statistics fields, `NULL`, alignment, fragmentation, coalescing and an unsplit 8-byte tail. At step 13.2.4.1, GRUB boots in QEMU with 32, 64 and 128 MiB passed Heap 13/13 and VMM 8/8 with zero leaked frames. A separate 64 MiB GDB run checked rejection before initialization and with a zero-sized first block, unchanged output on failure and byte-for-byte heap preservation during reads.
 
 ## 11. Current limitations
 

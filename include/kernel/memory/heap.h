@@ -7,10 +7,25 @@
 #define HEAP_BASE 0xC0000000u
 #define HEAP_PAGE_COUNT 16u
 
+typedef struct {
+    size_t total_bytes;
+    size_t used_bytes; /* Allocated payload including padding and unsplit tails. */
+    size_t free_bytes; /* Sum of free payloads, excluding headers. */
+    size_t metadata_bytes;
+    size_t block_count;
+    size_t free_block_count;
+} heap_stats_t;
+
 /* Map and validate one free block after paging and VMM tests, with IRQs disabled.
  * Returns false on conflict, resource exhaustion or invalid layout.
  */
 bool heap_init(void);
+
+/* Read a validated snapshot with IRQs disabled, outside interrupt handlers.
+ * Return false for NULL, an uninitialized heap or an invalid layout.
+ * On failure the output is unchanged.
+ */
+bool heap_get_stats(heap_stats_t *stats);
 
 /* Return 8-byte aligned, uninitialized storage or NULL on failure.
  * Zero or oversized requests and detected layout errors leave the heap unchanged.

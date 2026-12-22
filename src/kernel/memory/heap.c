@@ -80,6 +80,32 @@ static bool heap_validate(void)
     return offset == HEAP_SIZE;
 }
 
+bool heap_get_stats(heap_stats_t *stats)
+{
+    if (stats == NULL || !heap_ready || !heap_validate()) {
+        return false;
+    }
+
+    heap_stats_t result = { .total_bytes = HEAP_SIZE };
+    size_t offset = 0;
+    while (offset < HEAP_SIZE) {
+        const heap_block_t *block = (const heap_block_t *)(HEAP_BASE + offset);
+        size_t payload = block->size - sizeof(*block);
+        ++result.block_count;
+        result.metadata_bytes += sizeof(*block);
+        if (block->is_free) {
+            ++result.free_block_count;
+            result.free_bytes += payload;
+        } else {
+            result.used_bytes += payload;
+        }
+        offset += block->size;
+    }
+
+    *stats = result;
+    return true;
+}
+
 #ifdef HEAP_TESTS
 bool heap_test_is_empty(void)
 {

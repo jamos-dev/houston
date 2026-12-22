@@ -2,6 +2,8 @@
 #include <stddef.h>
 #include "kernel/shell/shell.h"
 #include "kernel/console/printk.h"
+#include "kernel/memory/heap.h"
+#include "kernel/memory/pmm.h"
 #include "lib/string.h"
 #include "arch/i386/cpu.h"
 #include "arch/i386/pit.h"
@@ -98,6 +100,7 @@ static void shell_cmd_help(int argc)
     printk("  help  - Show available commands\n");
     printk("  clear - Clear the screen\n");
     printk("  ticks - Show system tick count\n");
+    printk("  mem   - Show memory statistics\n");
 }
 
 static void shell_cmd_clear(int argc)
@@ -120,6 +123,42 @@ static void shell_cmd_ticks(int argc)
     printk("Ticks: %u\n", pit_get_ticks());
 }
 
+static void shell_cmd_mem(int argc)
+{
+    if (argc != 1) {
+        printk("Usage: mem\n");
+        return;
+    }
+
+    /* Sample both managers with IRQs masked, then restore IF before output. */
+    heap_stats_t heap;
+    uint32_t flags = cpu_interrupts_save();
+    uint32_t capacity = pmm_get_total_frames();
+    uint32_t used = pmm_get_used_frames();
+    uint32_t free_frames = pmm_get_free_frames();
+    bool heap_ok = heap_get_stats(&heap);
+    cpu_interrupts_restore(flags);
+
+    printk("\nPhysical Memory (PMM)\n");
+    printk("  Frame size:       %u bytes\n", PMM_PAGE_SIZE);
+    printk("  Bitmap capacity:  %u frames\n", capacity);
+    printk("  Used/unavailable: %u frames\n", used);
+    printk("  Free frames:      %u\n", free_frames);
+    printk("  Free memory:      %u KiB\n", free_frames * (PMM_PAGE_SIZE / 1024u));
+
+    printk("\nKernel Heap\n");
+    if (!heap_ok) {
+        printk("  Statistics unavailable\n");
+        return;
+    }
+    printk("  Total:            %u bytes\n", (uint32_t)heap.total_bytes);
+    printk("  Used payload:     %u bytes\n", (uint32_t)heap.used_bytes);
+    printk("  Free payload:     %u bytes\n", (uint32_t)heap.free_bytes);
+    printk("  Metadata:         %u bytes\n", (uint32_t)heap.metadata_bytes);
+    printk("  Blocks:           %u\n", (uint32_t)heap.block_count);
+    printk("  Free blocks:      %u\n", (uint32_t)heap.free_block_count);
+}
+
 static void shell_execute(int argc, char **argv)
 {
     if (argc < 0) {
@@ -137,6 +176,8 @@ static void shell_execute(int argc, char **argv)
         shell_cmd_clear(argc);
     } else if (strncmp(argv[0], "ticks", sizeof("ticks")) == 0) {
         shell_cmd_ticks(argc);
+    } else if (strncmp(argv[0], "mem", sizeof("mem")) == 0) {
+        shell_cmd_mem(argc);
     } else {
         printk("Unknown command: %s\n", argv[0]);
     }
