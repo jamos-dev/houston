@@ -126,7 +126,7 @@ For heap tests, use `make debug HEAP_TESTS=1` and `gdb build/heap-tests/houston.
 
 ## Roadmap
 
-The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). Echo, a shell and multitasking are planned. See the [development roadmap](docs/roadmap.md).
+The kernel creates and validates one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. The [PS/2 driver](src/drivers/input/keyboard.c) maps presses and repeats to US ASCII with Shift and Caps Lock. Main Enter produces LF (10) and Backspace produces BS (8). The queue holds 255 characters. Reads through `keyboard_try_read()` preserve the original IF. The standard kernel has no consumer yet. Echo, a shell and multitasking are planned. See the [development roadmap](docs/roadmap.md).
 
 ## License
 

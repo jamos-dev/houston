@@ -98,6 +98,20 @@ In the `us` table main Enter (0x1C) produces `'\n'` (LF, 10) and Backspace (0x0E
 
 In QEMU with 64 MiB, QMP sent two consecutive presses and a release for each key under all four Shift and Caps Lock combinations. At `pic_send_eoi` in GDB, `x/ub &last_ascii` showed 10, 10, 0 and 8, 8, 0 respectively. All 24 events passed. Keypad Enter bytes `E0 1C E0 9C` left `event_count`, `last_event` and `last_ascii` unchanged. A, 1, `=` and `]` also passed.
 
+## Step 12.1.8. Ring buffer
+
+Index `head` marks the next write and `tail` the oldest character. Both start at zero. The queue is empty when `head == tail`. If `(head + 1) % 256 == tail`, writing would fill the last free slot and make the indices equal. The driver therefore drops the new character and increments `dropped_count`. The standard kernel has no consumer yet, so all new characters are lost after 255 characters. Decoder resets preserve the queue.
+
+In QEMU with 64 MiB, QMP sent Shift+A, a B press and repeat, Enter, Backspace and F12 with releases. At `pic_send_eoi` in GDB, `x/5ub &input_buffer` showed 65, 98, 98, 10, 8. With `IF=0`, five calls to `keyboard_try_read` returned those bytes in order. The sixth returned `false` and preserved the output byte. The function leaves IF unchanged. See step 12.1.9 for reads with interrupts enabled.
+
+A separate temporary 32-bit test covered an empty queue, a null pointer, filling 255 slots, three drops, draining and refilling 130 slots across wraparound, FIFO order and another 4096 write/read pairs.
+
+## Step 12.1.9. Preserving IF on reads
+
+For a null pointer, `keyboard_try_read()` immediately returns `false`. Otherwise `cpu_interrupts_save()` saves an EFLAGS image and executes CLI. After the queue check, byte copy and `tail` update, `cpu_interrupts_restore()` restores only IF. An empty queue takes the same restore path. In a nested section IF stays clear until the outer section exits. This protects against IRQ1 on a single CPU. Other CPUs and NMIs are unaffected.
+
+A temporary test ISO in QEMU (64 MiB, GDB and QMP) checked successful reads, an empty queue and a null pointer with both IF values. A test wrapper waited for OBF on port 0x64 before restoring IF. At that point `irq_count=0` and `head=0`. After IF was restored, pressing and releasing A, B, C produced six IRQ1 deliveries. One read with IF=1 and two reads inside an outer critical section returned a, b, c. The final state was `head=tail=3` and IF=1. The standard image omits the test wrapper.
+
 ## References (English)
 
 - [OSDev, i8042 controller](https://wiki.osdev.org/%228042%22_PS/2_Controller)

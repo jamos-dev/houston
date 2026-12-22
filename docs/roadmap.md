@@ -19,7 +19,7 @@ The original section and milestone numbers are preserved. Individual assignments
 | Paging, recursive mapping, VMM and explicit release of empty tables | 10 |
 | Stage 7.7. Eight VMM integration tests with 32, 64 and 128 MiB | Verification of subsystems in sections 9–10 |
 
-QEMU tests verified hardware delivery of IRQ0 and mask control for all 16 PIC lines. Since 12.1.3 the standard kernel receives raw PS/2 bytes on IRQ1 with IF=1 and masks 0xFD/0xFF. Memory tests retain IF=0 and 0xFF/0xFF. Step 12.1.4 decodes ordinary Set 1 events and skips extended keys. Step 12.1.5 adds US ASCII conversion. Step 12.1.6 adds both Shift keys and Caps Lock. In step 12.1.7 main Enter and Backspace produce LF and BS.
+QEMU tests verified hardware delivery of IRQ0 and mask control for all 16 PIC lines. Since 12.1.3 the standard kernel receives raw PS/2 bytes on IRQ1 with IF=1 and masks 0xFD/0xFF. Memory tests retain IF=0 and 0xFF/0xFF. Step 12.1.4 decodes ordinary Set 1 events and skips extended keys. Step 12.1.5 adds US ASCII conversion. Step 12.1.6 adds both Shift keys and Caps Lock. In step 12.1.7 main Enter and Backspace produce LF and BS. Step 12.1.8 adds a 255-character queue with reads at `IF=0`. Step 12.1.9 preserves IF and allows reads with `IF=1`.
 
 ### Structural refactoring
 
@@ -529,8 +529,8 @@ QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milest
 - [x] 12.1.5. Add a US character table without complex layouts.
 - [x] 12.1.6. Support Shift and Caps Lock.
 - [x] 12.1.7. Support Enter and Backspace.
-- [ ] 12.1.8. Implement an input ring buffer.
-- [ ] 12.1.9. Ensure safe exchange between the IRQ handler and the consumer.
+- [x] 12.1.8. Implement an input ring buffer.
+- [x] 12.1.9. Ensure safe exchange between the IRQ handler and the consumer.
 
 ### 12.2. Verification
 

@@ -1,6 +1,7 @@
 /* Houston - PS/2 Set 1 input from the first i8042 port on QEMU PC */
 
 #include "drivers/input/keyboard.h"
+#include "arch/i386/cpu.h"
 #include "arch/i386/io.h"
 #include "arch/i386/pic.h"
 #include "lib/string.h"
@@ -36,7 +37,14 @@ static bool caps_lock; /* Latched mode survives decoder resets. */
 static bool extended;
 static unsigned pause_pos;
 
-/* Temporary GDB observations, not an input queue. */
+/* One slot stays empty to distinguish full from empty. */
+#define INPUT_SIZE 256u
+static char input_buffer[INPUT_SIZE];
+static unsigned head; /* Next write. */
+static unsigned tail; /* Next read. */
+static volatile uint32_t dropped_count;
+
+/* Temporary GDB observations. */
 static volatile uint32_t irq_count;
 static volatile uint32_t scancode_count;
 static volatile uint32_t error_count;
@@ -140,6 +148,34 @@ static char keyboard_ascii(const keyboard_event_t *event)
     return shift && shifted[code] ? shifted[code] : ch;
 }
 
+static void enqueue_char(char ch)
+{
+    unsigned next = (head + 1) % INPUT_SIZE;
+    if (next == tail) {
+        ++dropped_count;
+        return;
+    }
+
+    input_buffer[head] = ch;
+    head = next;
+}
+
+bool keyboard_try_read(char *out)
+{
+    if (!out) {
+        return false;
+    }
+
+    uint32_t flags = cpu_interrupts_save();
+    bool available = head != tail;
+    if (available) {
+        *out = input_buffer[tail];
+        tail = (tail + 1) % INPUT_SIZE;
+    }
+    cpu_interrupts_restore(flags);
+    return available;
+}
+
 static void keyboard_handler(void)
 {
     ++irq_count;
@@ -166,8 +202,12 @@ static void keyboard_handler(void)
     keyboard_event_t event;
     if (keyboard_decode(data, &event)) {
         last_event = event;
-        last_ascii = keyboard_ascii(&event);
+        char ch = keyboard_ascii(&event);
+        last_ascii = ch;
         ++event_count;
+        if (ch != '\0') {
+            enqueue_char(ch);
+        }
     }
 }
 
