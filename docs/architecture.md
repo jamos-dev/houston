@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 13.2.4.2. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 14.1.8.2. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -48,6 +48,7 @@ houston/
 ├── include/
 │   ├── arch/
 │   │   └── i386/
+│   │       ├── context.h
 │   │       ├── cpu.h
 │   │       ├── gdt.h
 │   │       ├── idt.h
@@ -63,6 +64,7 @@ houston/
 │   │   └── video/
 │   │       └── vga.h
 │   ├── kernel/
+│   │   ├── thread.h
 │   │   ├── boot/
 │   │   │   └── multiboot.h
 │   │   ├── console/
@@ -89,6 +91,7 @@ houston/
     │       ├── boot/
     │       │   └── entry.asm
     │       ├── cpu/
+    │       │   ├── context.asm
     │       │   ├── cpu.asm
     │       │   ├── gdt.c
     │       │   ├── gdt_load.asm
@@ -533,3 +536,52 @@ Test 13 checks all statistics fields, `NULL`, alignment, fragmentation, coalesci
 ## 11. Current limitations
 
 The kernel has no kernel threads, scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
+
+<a id="thread-context"></a>
+## 12. Kernel thread design (14.1.1–14.1.8.2)
+
+[thread.h](../include/kernel/thread.h) defines the types. The switch routine is linked. Thread creation and scheduling are pending. The design assumes one CPU, Ring 0 and a shared address space with a common CR3.
+
+### Context and first entry
+
+For a cooperative C call the compiler handles live values in EAX, ECX and EDX. The [NASM routine](../src/arch/i386/cpu/context.asm) saves EBP, EBX, ESI and EDI in that order, stores ESP through the outgoing thread's `&saved_esp` and loads the incoming `saved_esp`. It restores the registers in reverse order and executes `RET`. The return address comes from `CALL`. NASM needs no thread field offsets. Keep maskable IRQs disabled across the handoff. Each resumed caller restores its own IF. First entry needs an explicit IF policy. C requires DF=0.
+
+The [interface](../include/arch/i386/context.h) is `void context_switch(uint32_t **old_esp, uint32_t *new_esp)`. Under i386 cdecl the routine reads arguments from `[ESP+4]` and `[ESP+8]` into EAX and EDX before the first PUSH. After four pushes it writes ESP through the writable pointer in EAX and loads ESP from EDX. The distinct incoming stack must hold EDI, ESI, EBX, EBP and EIP at offsets 0, 4, 8, 12 and 16 from the saved ESP. The original call returns when its stack resumes.
+
+Entry and resumption require IF=0 and DF=0. Segments are shared. Treat EAX, ECX, EDX and arithmetic flags as volatile. FPU/SIMD state is unsaved. Checks covered linkage of a C probe and instruction order with `objdump -Mintel -d --disassemble=context_switch build/houston.elf`. Normal boot does not yet call this routine.
+
+An IRQ can interrupt live calculations. In [irq_stubs.asm](../src/arch/i386/interrupts/irq_stubs.asm) the same-ring frame occupies 52 bytes. PUSHAD contributes 32 bytes, vector and error placeholder occupy 8, and the CPU saves EIP, CS and EFLAGS in 12. `esp_orig` points to the vector. Pre-IRQ ESP equals the frame address plus 52. POPAD skips the ESP slot. After removing 8 bytes, IRET restores the hardware frame.
+
+### Descriptor and lifetime
+
+| Byte offset | Field | Meaning |
+|---:|---|---|
+| 0 | `id` | Thread identifier |
+| 4 | `saved_esp` | Resume frame, valid for a suspended thread |
+| 8 | `stack_base` | Lowest usable stack address |
+| 12 | `stack_size` | Usable bytes |
+| 16 | `entry` | Function of type `void (*)(void *)` |
+| 20 | `arg` | Caller keeps the argument alive during use |
+| 24 | `state` | Scheduling state |
+
+Publish a fully initialized thread as `THREAD_READY`. The scheduler selects it as `THREAD_RUNNING`. Yield or preemption can return it to READY. Waiting moves it to `THREAD_BLOCKED`. Coordinate the condition check and blocking with wakeup to avoid losing an event. Wakeup returns it to READY. Only one thread runs at a time. The boot thread starts RUNNING. A completed thread becomes `THREAD_TERMINATED` and cannot resume. Reclaim owned resources from another stack outside IRQ handlers.
+
+### Planned stacks
+
+Keep the 16 KiB boot stack. Use static stacks for the first manual test. For dynamic stacks reserve 12 KiB slots starting at `0xD0000000` after checking for conflicts. Leave the bottom 4 KiB unmapped and map two writable supervisor pages through PMM/VMM. Check stack bounds and a canary. A guard fault on an exhausted kernel stack can cause a double fault. On failure unwind partial allocations. Unmap owned pages before returning their frames to PMM. Never free boot or static stacks.
+
+For the proposed first launch, place EDI, ESI, EBX, EBP, the trampoline address and a fallback return address at increasing addresses from `stack_top - 24`. With a 16-byte aligned top, ESP on entry to the C trampoline is `stack_top - 4`. The trampoline calls `entry(arg)` and transfers control to thread termination if it returns.
+
+A separate GNU C99 probe with `i686-elf-gcc -m32 -ffreestanding` checked all offsets with `offsetof`, four bytes per field, size 28 and alignment 4. Repeat these checks when changing the ABI or enum options. The normal kernel booted to `Houston>` in QEMU with 64 MiB.
+
+### Manual switch (14.1.8.1)
+
+In a separate build after heap initialization and before shell startup, two 16-byte aligned static 8 KiB stacks received initial frames with zeroed registers and a shared entry address. Threads handed off directly with IF=0. QEMU with 64 MiB produced `K → A → B → A → B → A → B → K`, where K denotes the boot stack. Local counters advanced from 1 to 3, canaries survived and the `Houston>` prompt appeared.
+
+In GDB at `context_switch` entry record ESP, EDI, ESI, EBX, EBP and the return address. Before RET check the saved pointer (entry ESP minus 16) and restored registers. After `si` check EIP and ESP (incoming frame plus 20). All 7 transfers passed. On both first entries ESP modulo 16 was 12. The test excludes scheduling, termination and stack reclamation.
+
+### Switch stress test (14.1.8.2)
+
+An isolated QEMU build ran two series of 100,000 and 1,000,000 transfers between A and B at each of 32, 64 and 128 MiB. Counts exclude kernel entry and return. A temporary NASM wrapper set EBP, EBX, ESI and EDI to values from 0xA0000001 through 0xA0000004 for A and 0xB0000001 through 0xB0000004 for B. On resumption it checked the registers, ESP against each stack's baseline and IF=DF=0. N transfers produced N−1 resumptions. The kernel checked B's final suspended frame and its position.
+
+All 6 series passed. Alternation, local counters and canaries remained correct. On each 8192-byte stack the deepest observed change to the 0xAAAAAAAA pattern was 132 bytes below the top. This estimate applies to this test. It misses untouched space, writes matching the pattern and the cost of IRQ handling. At each RAM size the `Houston>` prompt appeared after both series.

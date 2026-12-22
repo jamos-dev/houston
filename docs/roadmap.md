@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 13 is accepted. Stage 14 covers kernel threads and scheduling, starting with the execution context in section 14.1.
+Step 14.1.8.2 completed the [context switch stress test](architecture.md#thread-context). The thread list in section 14.2 comes next.
 
 ---
 
@@ -601,14 +601,16 @@ Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statisti
 
 ### 14.1. Context
 
-- [ ] Study context switching on i386.
-- [ ] Identify which registers to save.
-- [ ] Study the interrupt frame and stack layout.
-- [ ] Define a task or thread structure.
-- [ ] Define a stack for each task.
-- [ ] Define task states.
-- [ ] Implement context switching in assembly with a documented ABI.
-- [ ] Test manual switching between two kernel threads before timer integration.
+- [x] 14.1.1. Study context switching on i386.
+- [x] 14.1.2. Identify which registers to save.
+- [x] 14.1.3. Study the interrupt frame and stack layout.
+- [x] 14.1.4. Define a task or thread structure.
+- [x] 14.1.5. Design per-thread stacks.
+- [x] 14.1.6. Define task states.
+- [x] 14.1.7.1. Define thread types and verify the i386 layout.
+- [x] 14.1.7.2. Implement context switching in assembly with a documented ABI.
+- [x] 14.1.8.1. Test manual switching between two kernel threads before timer integration.
+- [x] 14.1.8.2. Check registers and stacks over 100,000 and 1,000,000 switches at 32, 64 and 128 MiB.
 
 ### 14.2. Scheduler
 

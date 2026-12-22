@@ -30,6 +30,7 @@ ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
 	$(ARCH_DIR)/cpu/io.asm \
 	$(ARCH_DIR)/cpu/gdt_load.asm \
 	$(ARCH_DIR)/cpu/cpu.asm \
+	$(ARCH_DIR)/cpu/context.asm \
 	$(ARCH_DIR)/memory/paging_cpu.asm \
 	$(ARCH_DIR)/interrupts/idt_entry.asm \
 	$(ARCH_DIR)/interrupts/irq_stubs.asm
