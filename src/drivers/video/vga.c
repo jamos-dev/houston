@@ -86,7 +86,7 @@ void vga_clear(void) {
     volatile uint16_t *vga = VGA_VIDEO_MEM;
     uint32_t i;
     for (i = 0; i < VGA_ROWS * VGA_COLS; i++) {
-        vga[i] = ((uint16_t)VGA_COLOR_BLACK << 8) | ' ';
+        vga[i] = ((uint16_t)VGA_COLOR_LIGHT_GRAY << 8) | ' ';
     }
     vga_cursor_pos = 0;
     vga_update_cursor();
@@ -101,7 +101,7 @@ void vga_scroll(void) {
     }
 
     for (i = (VGA_ROWS - 1) * VGA_COLS; i < VGA_ROWS * VGA_COLS; i++) {
-        vga[i] = ((uint16_t)VGA_COLOR_BLACK << 8) | ' ';
+        vga[i] = ((uint16_t)VGA_COLOR_LIGHT_GRAY << 8) | ' ';
     }
 
     vga_cursor_pos = (VGA_ROWS - 1) * VGA_COLS;

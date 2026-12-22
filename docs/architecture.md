@@ -202,6 +202,8 @@ In 80 × 25 text mode, video memory starts at `0xB8000`. Each cell occupies 2 by
 
 In QEMU with 64 MiB, GDB compared `p *(unsigned *)&vga_cursor_pos` and `p (unsigned)vga_get_cursor()`. Before the fix a bottom-right write yielded 2000 and 1999. Both now read 1920. The character moves to cell 1919, where Backspace erases it. Tests covered ordinary wrapping, carriage return, Backspace at the screen origin and 30 consecutive newlines. The 320 bytes immediately beyond the visible area remained unchanged during those newlines and the following Backspace. The driver does not track the start of shell input.
 
+In VGA text mode the hardware cursor uses the foreground color of the current cell. With attribute `0x00` the cursor blended into the black background. Since step 13.3.1, `vga_clear()` and `vga_scroll()` fill empty cells with `0x0720`, a space `0x20` with attribute `0x07` (light gray on black). Cursor position and color are independent.
+
 ### Prompt and input echo (13.1.6.2)
 
 At startup `shell_run()` leaves a blank row after the boot messages. The `shell_print_prompt()` function prints `Houston> ` with a trailing space. The prompt stays outside `line_buffer`. After reading the queue, the shell enables IRQs and calls `shell_process_char()`. The editor sends a printable character to `vga_putchar()` only after appending it to the buffer. Backspace erases a screen character only when the line is nonempty. Enter advances the cursor to the next row, then the shell parses the line, handles the command, clears the buffer and repeats the prompt.

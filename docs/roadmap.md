@@ -591,6 +591,8 @@ In QEMU with 64 MiB, QMP checks covered VGA output and kernel memory. Empty and 
 
 Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statistics stayed constant and the tick count increased. The shell processed 819 input bytes across the entire test. Both `error_count` and `dropped_count` stayed at 0.
 
+- [x] 13.3.1. Fix VGA cursor visibility. In QEMU with 64 MiB, screenshots confirmed blinking after boot, character input, Backspace, Enter, `clear` and scrolling after 30 Enter presses.
+
 **Acceptance criterion.** The interactive kernel shell runs simple commands.
 
 ---
