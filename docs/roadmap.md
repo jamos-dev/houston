@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-At step 13.2.4.2 the `mem` command displays PMM and heap statistics. The next step is to study reset mechanisms before implementing `reboot`.
+Stage 13 is accepted. Stage 14 covers kernel threads and scheduling, starting with the execution context in section 14.1.
 
 ---
 
@@ -570,8 +570,8 @@ Initial commands
 - [x] 13.2.3. `ticks`
 - [x] 13.2.4.1. Implement and test `heap_get_stats()`.
 - [x] 13.2.4.2. `mem`
-- [ ] `reboot` (only after separate study and testing)
-- [ ] `halt`
+- [x] 13.2.5.3. `reboot`
+- [x] 13.2.6. `halt`
 
 Additional commands after later stages
 - [ ] `tasks`
@@ -581,11 +581,15 @@ Additional commands after later stages
 
 ### 13.3. Verification
 
-- [ ] Test an unknown command.
-- [ ] Test an empty line.
-- [ ] Test a long line.
-- [ ] Test arguments.
-- [ ] Check shell stability.
+- [x] Test an unknown command.
+- [x] Test an empty line.
+- [x] Test a long line.
+- [x] Test arguments.
+- [x] Check shell stability.
+
+In QEMU with 64 MiB, QMP checks covered VGA output and kernel memory. Empty and space-only lines returned to the prompt. After 127 characters, another 33 left the line and screen unchanged. Backspace allowed replacing the last character. At 16 words the command handler checked its arguments. At 17 the shell rejected the line before dispatch. Extra arguments were tested for all six commands.
+
+Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statistics stayed constant and the tick count increased. The shell processed 819 input bytes across the entire test. Both `error_count` and `dropped_count` stayed at 0.
 
 **Acceptance criterion.** The interactive kernel shell runs simple commands.
 

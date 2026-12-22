@@ -7,6 +7,7 @@
 #include "lib/string.h"
 #include "arch/i386/cpu.h"
 #include "arch/i386/pit.h"
+#include "arch/i386/reboot.h"
 #include "drivers/input/keyboard.h"
 #include "drivers/video/vga.h"
 
@@ -97,10 +98,12 @@ static void shell_cmd_help(int argc)
     }
 
     printk("Available commands:\n");
-    printk("  help  - Show available commands\n");
-    printk("  clear - Clear the screen\n");
-    printk("  ticks - Show system tick count\n");
-    printk("  mem   - Show memory statistics\n");
+    printk("  help   - Show available commands\n");
+    printk("  clear  - Clear the screen\n");
+    printk("  ticks  - Show system tick count\n");
+    printk("  mem    - Show memory statistics\n");
+    printk("  reboot - Restart the system\n");
+    printk("  halt   - Halt the CPU\n");
 }
 
 static void shell_cmd_clear(int argc)
@@ -159,6 +162,30 @@ static void shell_cmd_mem(int argc)
     printk("  Free blocks:      %u\n", (uint32_t)heap.free_block_count);
 }
 
+static void shell_cmd_reboot(int argc)
+{
+    if (argc != 1) {
+        printk("Usage: reboot\n");
+        return;
+    }
+
+    printk("Rebooting...\n");
+    cpu_reboot();
+    printk("Reboot failed: controller busy\n");
+}
+
+static void shell_cmd_halt(int argc)
+{
+    if (argc != 1) {
+        printk("Usage: halt\n");
+        return;
+    }
+
+    printk("System halted.\n");
+    cpu_interrupts_disable();
+    cpu_halt();
+}
+
 static void shell_execute(int argc, char **argv)
 {
     if (argc < 0) {
@@ -178,6 +205,10 @@ static void shell_execute(int argc, char **argv)
         shell_cmd_ticks(argc);
     } else if (strncmp(argv[0], "mem", sizeof("mem")) == 0) {
         shell_cmd_mem(argc);
+    } else if (strncmp(argv[0], "reboot", sizeof("reboot")) == 0) {
+        shell_cmd_reboot(argc);
+    } else if (strncmp(argv[0], "halt", sizeof("halt")) == 0) {
+        shell_cmd_halt(argc);
     } else {
         printk("Unknown command: %s\n", argv[0]);
     }

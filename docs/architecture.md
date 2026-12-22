@@ -55,7 +55,8 @@ houston/
 │   │       ├── io.h
 │   │       ├── paging.h
 │   │       ├── pic.h
-│   │       └── pit.h
+│   │       ├── pit.h
+│   │       └── reboot.h
 │   ├── drivers/
 │   │   ├── input/
 │   │   │   └── keyboard.h
@@ -91,7 +92,8 @@ houston/
     │       │   ├── cpu.asm
     │       │   ├── gdt.c
     │       │   ├── gdt_load.asm
-    │       │   └── io.asm
+    │       │   ├── io.asm
+    │       │   └── reboot.c
     │       ├── interrupts/
     │       │   ├── idt.c
     │       │   ├── idt_entry.asm
@@ -241,6 +243,18 @@ The `Bitmap capacity` field covers 1048576 frames of 4096 bytes each across the 
 | 128 | 1016193 | 32383 | 129532 |
 
 These results apply to the tested image. GDB checks compared VGA output with the union of the PMM bitmaps and the heap block headers. Repeated calls preserved both bitmaps and all 65536 heap bytes. At 64 MiB, `kmalloc(9)` yielded 16 used bytes, 65504 free bytes and 16 header bytes. After `kfree()` the free payload returned to 65528 bytes. Clearing `heap_ready` in the test VM verified failure handling and restoring the flag verified recovery.
+
+### The reboot command (13.2.5.3)
+
+An exact match for `reboot` dispatches to `shell_cmd_reboot(argc)`. Extra arguments make the handler print `Usage: reboot` and return. With `argc == 1` it prints `Rebooting...` and calls `cpu_reboot()`. If the controller stays busy, the function returns with IF restored. The shell prints `Reboot failed: controller busy` and a fresh prompt.
+
+In QEMU with 64 MiB, VGA memory checks covered `help`, `reboot x` and `rebootx`. A separate build simulated a busy controller by replacing `inb()` only in `reboot.o`. The `ticks` command worked both after the error and after rebooting the standard kernel.
+
+### The halt command (13.2.6)
+
+With extra arguments `shell_cmd_halt()` prints `Usage: halt` and returns. With `argc == 1` it prints `System halted.`, calls `cpu_interrupts_disable()` and then `cpu_halt()`. In Ring 0 CLI clears IF. HLT suspends execution while power stays on. Maskable IRQs cannot wake the CPU with IF=0. If an NMI handler returns, the following JMP takes the CPU back to HLT.
+
+In QEMU with 64 MiB, inspect `monitor info registers` and `monitor info pic` from GDB after `halt`. Compare `p *(unsigned *)&tick_count` before a keypress and one second later. The test showed HLT=1, IF=0, EIP=cpu_halt+1 and 146 on both reads. The master PIC showed IRR=0x03 with IMR=0xFC. IRQ0 and IRQ1 were pending and the screen stayed unchanged.
 
 ## 5. Physical memory and the PMM
 
@@ -450,6 +464,14 @@ The [CPU interface](../include/arch/i386/cpu.h) calls [NASM routines](../src/arc
 - This protects one CPU from maskable IRQs only. Exceptions and NMIs remain possible. The kernel has no SMP support.
 
 At step 12.1.2 in QEMU at 32, 64 and 128 MiB, `info pic` showed IMR=0xFF and ISR=0x00 on both PICs. A temporary test enabled IF with all lines masked. After `sendkey a 200`, IRQ0 and IRQ1 were pending (master IRR=0x03) without delivery. GDB at 64 MiB showed EFLAGS changing from 0x212 to 0x12 across restore with argument 0x02. See the Intel 80386 reference for [STI](https://www.scs.stanford.edu/05au-cs240c/lab/i386/STI.htm) and [POPFD](https://www.scs.stanford.edu/05au-cs240c/lab/i386/POPF.htm) (English).
+
+### Reset via i8042
+
+[void cpu_reboot(void)](../include/arch/i386/reboot.h) runs in Ring 0. The [implementation](../src/arch/i386/cpu/reboot.c) saves IF, disables maskable IRQs and reads port 0x64 up to 10,000 times. If bit 1 stays set, it restores IF and returns without writing. The limit counts polls. With IF=0 the IRQ0 handler cannot update the tick counter.
+
+Once the input buffer is empty, writing 0xFE to port 0x64 requests a low pulse on controller output bit 0. Then cpu_halt() waits for reset with IF=0. If the platform ignores the command, the CPU stays in the HLT loop. There is no fallback reset method.
+
+At step 13.2.5.2 a temporary QEMU build with 64 MiB simulated a busy buffer via `--wrap=inb` and verified return after 10,000 polls with IF=0 and IF=1. With actual guest I/O, the `pckbd_kbd_write_command` trace showed one 0xFE write, QMP reported two `guest-reset` events and the kernel booted again through GRUB. The cause of the second event remains unknown.
 
 ### PS/2 keyboard input
 

@@ -37,6 +37,7 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 	$(ARCH_DIR)/memory/paging.c \
 	$(DRIVER_DIR)/video/vga.c \
 	$(ARCH_DIR)/cpu/gdt.c \
+	$(ARCH_DIR)/cpu/reboot.c \
 	$(KERNEL_DIR)/console/printk.c \
 	$(ARCH_DIR)/interrupts/idt.c \
 	$(ARCH_DIR)/interrupts/pic.c \
