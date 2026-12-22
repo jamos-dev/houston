@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-The kernel heap is stage 8 in the current assignments, section 11 and milestone M11 in the original plan.
+Stage 12 is accepted. The next step is the shell line buffer (13.1).
 
 ---
 
@@ -534,15 +534,17 @@ QEMU passed 12/12 with `HEAP_TESTS=1` at 32, 64 and 128 MiB. Stage 11 and milest
 
 ### 12.2. Verification
 
-- [ ] Test ordinary keys.
-- [ ] Test Shift.
-- [ ] Test Backspace.
-- [ ] Test Enter.
-- [ ] Test a full buffer.
-- [ ] Test key repeat and break codes.
-- [ ] Check for data loss or corruption during processing.
+- [x] Test ordinary keys.
+- [x] Test Shift.
+- [x] Test Backspace.
+- [x] Test Enter.
+- [x] Test a full buffer.
+- [x] Test key repeat and break codes.
+- [x] Check for data loss or corruption during processing.
 
 **Acceptance criterion.** The kernel accepts basic keyboard input.
+
+[Verification results for 12.2](decisions/ps2_keyboard.md) on `0517a71` confirm FIFO order for all 896 bytes read. The driver dropped three deliberate writes to a full queue as designed. Milestone M12 is accepted.
 
 ---
 
@@ -779,7 +781,7 @@ Defer SMP, USB, a network stack and a GUI until each becomes a deliberate learni
 | M9 | PMM allocates physical pages |
 | M10 | Paging enabled and managed |
 | M11 | Heap works (accepted) |
-| M12 | Keyboard input |
+| M12 | Keyboard input (accepted) |
 | M13 | Kernel shell |
 | M14 | Kernel threads and scheduler |
 | M15 | Ring 3 and syscalls |

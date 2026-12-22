@@ -112,6 +112,22 @@ For a null pointer, `keyboard_try_read()` immediately returns `false`. Otherwise
 
 A temporary test ISO in QEMU (64 MiB, GDB and QMP) checked successful reads, an empty queue and a null pointer with both IF values. A test wrapper waited for OBF on port 0x64 before restoring IF. At that point `irq_count=0` and `head=0`. After IF was restored, pressing and releasing A, B, C produced six IRQ1 deliveries. One read with IF=1 and two reads inside an outer critical section returned a, b, c. The final state was `head=tail=3` and IF=1. The standard image omits the test wrapper.
 
+## 12.2. Integration verification
+
+Commit `0517a71` was tested with the standard ISO booted through GRUB in QEMU i386 with one CPU and 64 MiB. A temporary QMP script sent events via `input-send-event`. After IRQ return the GDB script called `keyboard_try_read()` and compared each byte against the expected value. The standard kernel still has no input consumer.
+
+| Check | Result |
+|---|---|
+| US layout | 26 letters, 10 digits, 11 punctuation keys, space, Enter and Backspace under four Shift and Caps Lock combinations. All 200 bytes matched. |
+| Modifiers and repeats | Right Shift stayed active after left Shift was released. Repeating Caps Lock did not toggle it. For A, Enter and Backspace two presses and a release produced two characters each with correct repeat and release flags. |
+| Extended sequences | Right Ctrl, Up, keypad Enter, Print Screen and Pause produced 26 bytes without events or characters. |
+| Full queue | After 255 writes, x and y were dropped. After 130 reads and 130 more writes, z was dropped. All 385 accepted bytes matched across wraparound. |
+| Reuse | 20 batches of 15 characters, draining after each batch. All 300 bytes matched. |
+
+Including the initial abc check, the driver received 1838 Set 1 bytes and produced 1812 events. Reads returned 896 characters. Final values were `head=tail=128`, `dropped_count=3`, `error_count=0`. No losses were observed beyond the three deliberate writes to a full queue. Input was batched and maximum throughput was not measured.
+
+A separate test ISO repeated the checks from 12.1.9 for deferred IRQ1 and nested IF preservation. Images from `make -B iso VMM_TESTS=1` and `make -B iso HEAP_TESTS=1` passed 8/8 and 12/12 respectively at 32, 64 and 128 MiB. All six runs reported zero leaked frames. The standard image was restored with `make -B iso`.
+
 ## References (English)
 
 - [OSDev, i8042 controller](https://wiki.osdev.org/%228042%22_PS/2_Controller)
