@@ -35,6 +35,9 @@ ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
 	$(ARCH_DIR)/interrupts/idt_entry.asm \
 	$(ARCH_DIR)/interrupts/irq_stubs.asm
 C_SRCS := $(KERNEL_DIR)/core/main.c \
+	$(ARCH_DIR)/cpu/context_prepare.c \
+	$(KERNEL_DIR)/thread.c \
+	$(KERNEL_DIR)/thread_list.c \
 	$(ARCH_DIR)/memory/paging.c \
 	$(DRIVER_DIR)/video/vga.c \
 	$(ARCH_DIR)/cpu/gdt.c \
@@ -53,10 +56,22 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 
 # Object files
 OBJ_DIR := build/obj
-ifeq ($(HEAP_TESTS),1)
-ifeq ($(VMM_TESTS),1)
-$(error HEAP_TESTS=1 and VMM_TESTS=1 are mutually exclusive)
+TEST_MODES := $(THREAD_TESTS) $(THREAD_LIST_TESTS) $(HEAP_TESTS) $(VMM_TESTS)
+ifneq ($(word 2,$(filter 1,$(TEST_MODES))),)
+$(error Select only one test configuration)
 endif
+
+ifeq ($(THREAD_TESTS),1)
+CFLAGS += -DTHREAD_TESTS
+C_SRCS += $(KERNEL_DIR)/tests/thread_test.c
+OBJ_DIR := build/thread-tests/obj
+KERNEL_ELF := build/thread-tests/houston.elf
+else ifeq ($(THREAD_LIST_TESTS),1)
+CFLAGS += -DTHREAD_LIST_TESTS
+C_SRCS += $(KERNEL_DIR)/tests/thread_list_test.c
+OBJ_DIR := build/thread-list-tests/obj
+KERNEL_ELF := build/thread-list-tests/houston.elf
+else ifeq ($(HEAP_TESTS),1)
 CFLAGS += -DHEAP_TESTS
 C_SRCS += $(KERNEL_DIR)/tests/heap_test.c
 OBJ_DIR := build/heap-tests/obj

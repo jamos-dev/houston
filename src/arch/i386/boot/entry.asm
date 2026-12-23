@@ -25,6 +25,9 @@ entry:
     ; Set up a valid stack (16-byte aligned)
     mov esp, _boot_stack_pointer
 
+    ; Leave ESP aligned to 16 bytes before CALL after two 4-byte arguments.
+    sub esp, 8
+
     ; Save multiboot magic and info for kernel_main
     push ebx               ; mbi_ptr
     push eax               ; magic
@@ -32,8 +35,8 @@ entry:
     ; Call kernel_main(magic, mbi_ptr)
     call kernel_main
 
-    ; Clean up stack (2 arguments = 8 bytes)
-    add esp, 8
+    ; Discard both arguments and alignment padding
+    add esp, 16
 
     ; Infinite halt loop (should never reach here)
 .halt_loop:

@@ -614,8 +614,15 @@ Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statisti
 
 ### 14.2. Scheduler
 
-- [ ] Implement a minimal task list.
-- [ ] Implement kernel thread creation.
+- [x] 14.2.1. Implement a minimal task list.
+- [x] 14.2.2. Implement kernel thread creation.
+  - [x] 14.2.2.1. Design the interface and resource ownership.
+  - [x] 14.2.2.2. Allocate the descriptor and stack.
+  - [x] 14.2.2.3. Build the initial context.
+  - [x] Fix stack alignment before calling `kernel_main()` and verify in GDB.
+  - [x] 14.2.2.4. Implement the trampoline and first entry.
+  - [x] 14.2.2.5. Integrate thread_create().
+  - [x] 14.2.2.6. Verify creation and manual switching in QEMU.
 - [ ] Implement round-robin scheduling.
 - [ ] Integrate the scheduler with the PIT or a safe switching mechanism.
 - [ ] Implement an idle thread.

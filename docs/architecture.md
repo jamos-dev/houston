@@ -153,7 +153,7 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 ## 4. Boot and initialization order
 
 1. [GRUB](../boot/grub.cfg) loads `/boot/houston.elf` from the ISO. The [linker script](../linker/i386.ld) sets `ENTRY(entry)`, places the Multiboot header before the code and defines the image boundaries. GRUB transfers control in protected mode with paging disabled.
-2. In `entry.asm`, the entry code sets ESP to `_boot_stack_pointer`. The linker places the stack top 16 KiB above the aligned end of the image. The assembly code pushes EBX (physical address of the Multiboot Information structure, MBI), then EAX (bootloader magic), and calls `kernel_main(magic, mbi)`.
+2. In `entry.asm`, the entry code sets ESP to `_boot_stack_pointer`. The linker places the stack top 16 KiB above the aligned end of the image. The assembly code reserves 8 bytes for alignment and pushes EBX (physical address of the Multiboot Information structure, MBI), then EAX (bootloader magic), and calls `kernel_main(magic, mbi)`.
 3. `vga_clear()` clears the screen and `printk()` prints a greeting. Next come `gdt_init()` and `idt_init()`.
 4. The kernel calls `pic_init()`, `idt_register_pic()` and `pit_init()` in that order. Maskable hardware interrupts remain disabled.
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
@@ -535,12 +535,12 @@ Test 13 checks all statistics fields, `NULL`, alignment, fragmentation, coalesci
 
 ## 11. Current limitations
 
-The kernel has no kernel threads, scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
+The kernel has no scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
 
 <a id="thread-context"></a>
-## 12. Kernel thread design (14.1.1–14.1.8.2)
+## 12. Kernel threads (14.1–14.2.2.6)
 
-[thread.h](../include/kernel/thread.h) defines the types. The switch routine is linked. Thread creation and scheduling are pending. The design assumes one CPU, Ring 0 and a shared address space with a common CR3.
+[thread.h](../include/kernel/thread.h) defines the types. The switch routine is linked. Manual launch works in tests. The kernel supports thread_create() and has no scheduler yet. The design assumes one CPU, Ring 0 and a shared address space with a common CR3.
 
 ### Context and first entry
 
@@ -563,6 +563,7 @@ An IRQ can interrupt live calculations. In [irq_stubs.asm](../src/arch/i386/inte
 | 16 | `entry` | Function of type `void (*)(void *)` |
 | 20 | `arg` | Caller keeps the argument alive during use |
 | 24 | `state` | Scheduling state |
+| 28 | `next` | Next thread or `NULL` |
 
 Publish a fully initialized thread as `THREAD_READY`. The scheduler selects it as `THREAD_RUNNING`. Yield or preemption can return it to READY. Waiting moves it to `THREAD_BLOCKED`. Coordinate the condition check and blocking with wakeup to avoid losing an event. Wakeup returns it to READY. Only one thread runs at a time. The boot thread starts RUNNING. A completed thread becomes `THREAD_TERMINATED` and cannot resume. Reclaim owned resources from another stack outside IRQ handlers.
 
@@ -572,7 +573,7 @@ Keep the 16 KiB boot stack. Use static stacks for the first manual test. For dyn
 
 For the proposed first launch, place EDI, ESI, EBX, EBP, the trampoline address and a fallback return address at increasing addresses from `stack_top - 24`. With a 16-byte aligned top, ESP on entry to the C trampoline is `stack_top - 4`. The trampoline calls `entry(arg)` and transfers control to thread termination if it returns.
 
-A separate GNU C99 probe with `i686-elf-gcc -m32 -ffreestanding` checked all offsets with `offsetof`, four bytes per field, size 28 and alignment 4. Repeat these checks when changing the ABI or enum options. The normal kernel booted to `Houston>` in QEMU with 64 MiB.
+Before adding `next`, the descriptor occupied 28 bytes. A separate GNU C99 probe with `i686-elf-gcc -m32 -ffreestanding` checked all offsets with `offsetof`, four bytes per field, size 28 and alignment 4. Repeat these checks when changing the ABI or enum options. The normal kernel booted to `Houston>` in QEMU with 64 MiB.
 
 ### Manual switch (14.1.8.1)
 
@@ -585,3 +586,91 @@ In GDB at `context_switch` entry record ESP, EDI, ESI, EBX, EBP and the return a
 An isolated QEMU build ran two series of 100,000 and 1,000,000 transfers between A and B at each of 32, 64 and 128 MiB. Counts exclude kernel entry and return. A temporary NASM wrapper set EBP, EBX, ESI and EDI to values from 0xA0000001 through 0xA0000004 for A and 0xB0000001 through 0xB0000004 for B. On resumption it checked the registers, ESP against each stack's baseline and IF=DF=0. N transfers produced N−1 resumptions. The kernel checked B's final suspended frame and its position.
 
 All 6 series passed. Alternation, local counters and canaries remained correct. On each 8192-byte stack the deepest observed change to the 0xAAAAAAAA pattern was 132 bytes below the top. This estimate applies to this test. It misses untouched space, writes matching the pattern and the cost of IRQ handling. At each RAM size the `Houston>` prompt appeared after both series.
+
+### 14.2.1. Thread list
+
+Create an empty list with `struct thread_list list = {0};`. Both pointers are `NULL`. Start at `head` and follow `next` until `NULL`. [The thread_list_append() function](../src/kernel/thread_list.c) appends in O(1). Every member has a successor or equals `tail`, so duplicate insertion returns `false`. The `thread_list_remove()` function finds the predecessor in O(n), updates links and clears `next`. Removal returns `false` for an absent thread. Both functions reject `NULL` arguments.
+
+The caller clears `next` before first insertion, provides exclusive access and keeps the descriptor alive until removal. A thread may belong to only one list. The tail of another list cannot be detected automatically. Operations preserve thread state and allocate no memory.
+
+Build with `make build THREAD_LIST_TESTS=1` and run `qemu-system-i386 -kernel build/thread-list-tests/houston.elf -m 64`. The result was `[thread list] PASS`. Checks covered links, failures, reuse, descriptor size 32 bytes and offsets of `saved_esp` (4) and `next` (28). In the normal build, `help` returned the command list and the `Houston>` prompt.
+
+### 14.2.2.1. Kernel thread creation design
+
+The interface is `struct thread *thread_create(thread_entry_t entry, void *arg);`. Call it after heap and thread initialization, outside IRQ handlers with IF=0. It preserves IF. A valid `entry` receives the borrowed `arg`, which may be `NULL`. The caller keeps the argument alive through its last use. Success returns a borrowed descriptor valid until reclamation. Creation never switches stacks.
+
+The kernel thread module owns one private list of all threads and a `current_thread` pointer. Initialize them once with a static boot descriptor (ID 0, `THREAD_RUNNING`, no entry function). Its linker-provided stack stays outside the heap. The first switch saves its ESP. Never free the boot descriptor or stack. Assign increasing 32-bit IDs from 1. Advance only after insertion. After assigning `UINT32_MAX`, reserve the wrapped value 0 as an exhaustion marker and reject further creation.
+
+#### Allocation and publication
+
+1. Reject a null entry, uninitialized module or exhausted IDs with `NULL`. Allocate the 32-byte descriptor, then the stack with `kmalloc(8200)`. If the descriptor allocation fails, return `NULL`. If the stack allocation fails, free the descriptor first.
+2. Keep the exact allocation pointer in `stack_base`. Compute `top = ((uintptr_t)stack_base + 8200u) & ~(uintptr_t)15u`. Set `stack_size = top - (uintptr_t)stack_base`. The [heap](../src/kernel/memory/heap.c) aligns to 8 bytes, so rounding down loses 0 or 8 bytes. The usable range is `[stack_base, top)`, at least 8192 bytes. No guard page protects it.
+3. Initialize ID, entry, argument and `next = NULL`. Build the frame below, set `saved_esp`, then set `THREAD_READY` and publish with `thread_list_append()`. On any failure after both allocations and before publication, call `kfree(stack_base)` then `kfree(thread)` and return `NULL`. Leave the list, current thread and next ID unchanged.
+
+With two 8-byte headers the cost on an empty heap is `(32 + 8) + (8200 + 8) = 8248` bytes per thread. Seven fit in 65536 bytes, leaving a 7800-byte free block including its header. Eight require 65984 bytes. Other allocations and fragmentation can reduce capacity.
+
+#### First entry and return
+
+Before the manual switch, save the outgoing descriptor locally, mark the runnable outgoing thread `THREAD_READY`, mark the target `THREAD_RUNNING` and set `current_thread` to the target. Keep IF=0 and DF=0. Pass the outgoing saved ESP slot and incoming frame to [context_switch()](../src/arch/i386/cpu/context.asm).
+
+At `saved_esp = top - 24` place six 32-bit words in increasing address order. Use zero for EDI, ESI, EBX and EBP, followed by the address of `thread_trampoline` and a fallback ASM halt entry. Four pops consume 16 bytes. RET loads EIP and advances ESP to `top - 4`, so `(ESP + 4) % 16 == 0` on C entry. The fallback must work without a C call frame.
+
+The non-returning function `thread_trampoline` reads `current_thread` and calls `entry(arg)`. Keep IF=0 during the initial cooperative tests. Test workers must explicitly switch back to the boot thread. Until termination exists, an unexpected worker return reports a fatal error and halts. Later termination must switch away before another thread unlinks the descriptor and frees its stack and descriptor. Never free the active stack.
+
+#### Planned verification
+
+Check both alignments, all six frame words and unchanged heap statistics after each allocation failure. Reject a null entry and exhausted IDs without publishing a thread. In QEMU check argument delivery, the current descriptor and manual return to the boot stack. Test unexpected return in a separate VM.
+
+### 14.2.2.2. Thread resource allocation
+
+The internal [thread helpers](../src/kernel/thread.c) implement the allocation part of the design above. Call them after heap initialization with IF=0 outside IRQ handlers. `struct thread *thread_alloc(void)` returns `NULL` on either allocation failure and releases the descriptor if stack allocation fails. On success the 32-byte descriptor has state `THREAD_NEW`, a stack and zeroed remaining fields. Explicit initialization matters because enum value zero means `THREAD_READY`. The stack contents are unspecified. With `saved_esp == NULL`, switching to this thread is invalid.
+
+Use `void thread_free(struct thread *thread)` only for unpublished, never-started allocations. It accepts `NULL` and otherwise frees the original stack pointer followed by the descriptor. The caller enforces ownership. Neither helper touches the list or calls ASM.
+
+Run `make build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. The [tests](../src/kernel/tests/thread_test.c) reported `[thread] PASS` at 32, 64 and 128 MiB. Seven consecutive pairs of 8248 bytes alternate between 8192 and 8200 usable stack bytes. Tests checked alignment, disjoint ranges, endpoint writes, both failure paths and all six heap statistics after each of 1000 reuse cycles. Normal boots passed `help` at all three sizes. Thread list, heap and VMM tests passed at 64 MiB.
+
+### 14.2.2.3. Initial i386 frame
+
+[thread_prepare_context()](../src/arch/i386/cpu/context_prepare.c) implements the [context interface](../include/arch/i386/context.h). Supply a private `THREAD_NEW` descriptor, writable stack storage and two valid entry addresses. It returns false without writing for null inputs, a different state, an existing `saved_esp`, a stack shorter than 24 bytes, address overflow or a top misaligned to 16 bytes. The caller guarantees the mapped extent and executable targets.
+
+On success the function returns true and leaves the state unchanged. Starting at `saved_esp = top - 24`, the words are zero for EDI, ESI, EBX and EBP, then the trampoline and fallback addresses. Four pops and RET in [context_switch()](../src/arch/i386/cpu/context.asm) would leave `ESP = top - 4` pointing at the fallback. Preparation never changes the active stack.
+
+Repeat the thread tests from 14.2.2.2. QEMU reported `[thread] PASS` at 32, 64 and 128 MiB. Checks covered rejection, an exact 24-byte buffer, both stack sizes, all six words, untouched surrounding bytes and heap recovery. Test targets were address markers only.
+
+#### Boot stack alignment fix
+
+The local array in the frame test exposed a stack alignment error. [Boot entry](../src/arch/i386/boot/entry.asm) now executes `sub esp, 8` before the two pushes. ESP is a multiple of 16 before CALL. The CPU pushes a 4-byte return address, so `kernel_main` starts with `(ESP + 4) % 16 == 0`. On return, `add esp, 16` discards both arguments and the padding.
+
+In GDB with 64 MiB, stop at `hbreak *entry`, record EAX and EBX, then stop at `hbreak *kernel_main` before the prologue and check `p/d ((unsigned)$esp & 15)` and `x/3wx $esp`. Direct ELF boot changed from a remainder of 4 to 12. GRUB ISO boot gave 12. In both cases the words after the return address matched the loader's EAX and EBX. The test again uses a local array aligned to 16 bytes. It and the normal GRUB boot with `help` passed at 32, 64 and 128 MiB.
+
+### 14.2.2.4. First cooperative launch
+
+After heap initialization, [thread_init()](../src/kernel/thread.c) registers a static boot descriptor (ID 0) once. Its stack belongs to the kernel image. Normal boot continues to the shell. Only the thread tests launch a worker. At step 14.2.2.4 with IF=DF=0, the test assigned ID 1, entry and a persistent argument to a private allocation. `thread_make_ready()` builds the frame and appends the ready worker. Since 14.2.2.5 the kernel assigns IDs. `thread_current()` returns the running descriptor.
+
+Call `thread_switch_to()` only with a published target. It rejects null, self, non-ready and missing-frame targets. It marks the outgoing thread ready, the target running and updates the current pointer before [context_switch()](../src/arch/i386/cpu/context.asm). The call returns only when the original stack resumes. On first entry RET reaches `thread_trampoline()`, which calls `entry(arg)`. A worker return prints a fatal message and calls `thread_fallback`. An unexpected trampoline RET reaches the same ASM target directly. CLI clears IF and the HLT loop requires no caller frame.
+
+Run `make build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. At 32, 64 and 128 MiB the [test](../src/kernel/tests/thread_test.c) passed two round trips, checking the argument, states, current descriptor and local values. The suspended worker retains its stack and descriptor. No automatic termination or scheduling exists.
+
+In the 64 MiB test ELF, GDB breakpoints at the first instructions of `context_switch`, `thread_trampoline` and `test_worker` showed ESP values 0x14E77C, 0xC000202C and 0xC0001FFC. Before RET back to boot ESP was 0x14E77C again. IF=DF=0 at all four stops. Addresses vary by build. In two separate VMs GDB redirected EIP at worker or trampoline entry to the RET instruction in the switch routine. Both reached HLT with IF=0. Only the worker return printed `FATAL: Thread returned unexpectedly`.
+
+### 14.2.2.5. Creating a ready thread
+
+Call [thread_create()](../include/kernel/thread.h) with IF=0 outside IRQ handlers. It returns a kernel-owned `THREAD_READY` descriptor without switching. Keep the argument alive while the worker uses it. A null argument is valid. Do not call `thread_free()` on a published descriptor.
+
+The [implementation](../src/kernel/thread.c) rejects calls before initialization, null entry points and exhausted IDs. The private `thread_make_ready()` prepares the frame and inserts the descriptor. Failure returns `NULL` and releases any private allocations. Only successful insertion advances `next_thread_id`. After `UINT32_MAX` the counter wraps to zero and further creation fails.
+
+Run `make build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. At 32, 64 and 128 MiB the [tests](../src/kernel/tests/thread_test.c) verified both allocation failures, heap recovery, list order, IDs 1 and 2 and no automatic switch. At step 14.2.2.5 only the first worker ran, completing two round trips. The second remained ready with a null argument. Both retained their resources. Separate GDB checks at 64 MiB covered pre-initialization rejection, ID exhaustion and simulated failures of frame preparation and insertion. Both injected failures preserved the list endpoints, the free block and the next ID.
+
+### 14.2.2.6. Three-worker switching tests
+
+Build with `make -B build THREAD_TESTS=1` and run `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. The [test](../src/kernel/tests/thread_test.c) creates A, B and C once. B receives a null argument. Boot enters A, the workers repeat A → B → C and the final C returns to Boot. Each series counts both boundary transfers. The test chooses each destination explicitly with IF=0. No scheduler is involved.
+
+| Transfers | Visits per worker |
+|---:|---:|
+| 7 | 2 |
+| 100000 | 33333 |
+| 1000000 | 333333 |
+
+Each worker visit checks order, the current descriptor, states, list links, suspended frame bounds, low stack canaries and local data. Checks include disjoint stack ranges before switching and unchanged heap statistics and PMM counts after each series. The three suspended workers retain their allocations. Canaries only detect writes that change the checked words.
+
+All nine series printed PASS in QEMU at 32, 64 and 128 MiB. Shell, list, heap (13/13) and VMM (8/8) checks passed at each size. Both the thread suite and normal shell passed via GRUB ISO at 64 MiB. In the 64 MiB test ELF, GDB at `test_worker` showed ESP values 0xC0001FFC, 0xC000403C and 0xC000606C. At `cpu_halt` each counter was 366668, Boot was running and the three ready workers had saved ESP values 0xC0001F5C, 0xC0003F9C and 0xC0005FCC. Addresses depend on the build.

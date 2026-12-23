@@ -12,9 +12,14 @@
 #include "arch/i386/cpu.h"
 #include "kernel/memory/pmm.h"
 #include "kernel/memory/heap.h"
+#include "kernel/thread.h"
 #include "arch/i386/paging.h"
 #ifdef VMM_TESTS
 #include "kernel/tests/vmm_test.h"
+#elif defined(THREAD_TESTS)
+#include "kernel/tests/thread_test.h"
+#elif defined(THREAD_LIST_TESTS)
+#include "kernel/tests/thread_list_test.h"
 #elif defined(HEAP_TESTS)
 #include "kernel/tests/heap_test.h"
 #else
@@ -71,13 +76,22 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
         cpu_halt();
     }
 
+    if (!thread_init()) {
+        printk("FATAL: Boot thread initialization failed\n");
+        cpu_halt();
+    }
+
 #ifdef HEAP_TESTS
     if (!heap_run_tests()) {
         cpu_halt();
     }
 #endif
 
-#if !defined(VMM_TESTS) && !defined(HEAP_TESTS)
+#ifdef THREAD_TESTS
+    thread_run_tests();
+#elif defined(THREAD_LIST_TESTS)
+    thread_list_run_tests();
+#elif !defined(VMM_TESTS) && !defined(HEAP_TESTS)
     if (!keyboard_init()) {
         printk("FATAL: Keyboard initialization failed\n");
         cpu_halt();

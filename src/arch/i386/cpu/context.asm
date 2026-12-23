@@ -23,3 +23,11 @@ context_switch:
     pop ebx
     pop ebp
     ret
+
+; Emergency return from the trampoline. No C stack frame is available.
+global thread_fallback
+thread_fallback:
+    cli
+.halt:
+    hlt
+    jmp .halt
