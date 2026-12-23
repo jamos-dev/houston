@@ -33,6 +33,10 @@ void thread_test_before_halt(void);
 bool thread_test_idle_context(void);
 struct thread *thread_test_pick_next(void);
 
+/* Initialized scheduler, IF=DF=0. Only rejection returns (false).
+ * Arm a wake IRQ first if no ordinary peer is ready. */
+bool thread_test_terminate(void);
+
 /* Test-only blocking transfer. Preserve IF. Return false on rejection,
  * true on resumption. Set allow_idle only with a wake IRQ armed. */
 bool thread_test_block(bool allow_idle);

@@ -143,11 +143,7 @@ static void thread_trampoline(void)
         cpu_interrupts_enable();
     }
     thread->entry(thread->arg);
-
-    /* Termination and stack reclamation are not implemented yet. */
-    cpu_interrupts_disable();
-    printk("FATAL: Thread returned unexpectedly\n");
-    thread_fallback();
+    thread_exit();
 }
 
 static bool thread_make_ready(struct thread *thread)
@@ -191,15 +187,17 @@ static void start_quantum(void)
 }
 
 /* IF=DF=0. Validate the entire handoff before committing either state.
- * The suspended call returns only after another thread makes it runnable. */
+ * A terminated caller must never resume on its saved stack. */
 static bool switch_to(struct thread *next, enum thread_state outgoing)
 {
     struct thread *previous = current_thread;
     if (irq_depth || irq_guard_depth || preempt_count ||
         !previous || previous->state != THREAD_RUNNING ||
-        (outgoing != THREAD_READY && outgoing != THREAD_BLOCKED) ||
-        (previous == &idle_thread && outgoing == THREAD_BLOCKED) ||
-        (next == &idle_thread && (outgoing != THREAD_BLOCKED || !scheduler_enabled)) ||
+        (outgoing != THREAD_READY && outgoing != THREAD_BLOCKED &&
+         outgoing != THREAD_TERMINATED) ||
+        (previous == &idle_thread && outgoing != THREAD_READY) ||
+        (previous == &boot_thread && outgoing == THREAD_TERMINATED) ||
+        (next == &idle_thread && (outgoing == THREAD_READY || !scheduler_enabled)) ||
         !next || next == previous ||
         next->state != THREAD_READY || !next->saved_esp) {
         return false;
@@ -210,6 +208,9 @@ static bool switch_to(struct thread *next, enum thread_state outgoing)
     next->state = THREAD_RUNNING;
     current_thread = next;
     context_switch(&previous->saved_esp, next->saved_esp);
+    if (outgoing == THREAD_TERMINATED) {
+        thread_fallback();
+    }
     return true;
 }
 
@@ -218,7 +219,23 @@ bool thread_switch_to(struct thread *next)
     return switch_to(next, THREAD_READY);
 }
 
+/* IF=DF=0. Keep the current worker linked and running during selection.
+ * Only rejection returns. switch_to validates the transition before commit. */
+static bool terminate_current(void)
+{
+    if (!current_thread || irq_depth || irq_guard_depth || preempt_count) {
+        return false;
+    }
+    struct thread *next = scheduler_pick_next(threads.head, current_thread, &idle_thread);
+    return switch_to(next ? next : &idle_thread, THREAD_TERMINATED);
+}
+
 #ifdef THREAD_TESTS
+bool thread_test_terminate(void)
+{
+    return terminate_current();
+}
+
 /* Only the IRQ0 test arranges a wake source and permits Idle.
  * Select while the caller is still RUNNING so failure needs no rollback. */
 bool thread_test_block(bool allow_idle)
@@ -238,10 +255,17 @@ bool thread_test_block(bool allow_idle)
 }
 #endif
 
-static void scheduler_error(void)
+static void __attribute__((noreturn)) scheduler_error(void)
 {
     printk("FATAL: Invalid scheduler transition\n");
-    cpu_halt();
+    thread_fallback();
+}
+
+void thread_exit(void)
+{
+    cpu_interrupts_disable();
+    terminate_current();
+    scheduler_error();
 }
 
 static void idle_loop(void)

@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 14.2.5.8. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 14.2.6.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -615,7 +615,7 @@ Before the manual switch, save the outgoing descriptor locally, mark the runnabl
 
 At `saved_esp = top - 24` place six 32-bit words in increasing address order. Use zero for EDI, ESI, EBX and EBP, followed by the address of `thread_trampoline` and a fallback ASM halt entry. Four pops consume 16 bytes. RET loads EIP and advances ESP to `top - 4`, so `(ESP + 4) % 16 == 0` on C entry. The fallback must work without a C call frame.
 
-The non-returning function `thread_trampoline` reads `current_thread` and calls `entry(arg)`. Keep IF=0 during the initial cooperative tests. Test workers must explicitly switch back to the boot thread. Until termination exists, an unexpected worker return reports a fatal error and halts. Later termination must switch away before another thread unlinks the descriptor and frees its stack and descriptor. Never free the active stack.
+The non-returning function `thread_trampoline` reads `current_thread` and calls `entry(arg)`. When the worker returns, the trampoline calls thread_exit(). Reclamation must wait until execution moves to another stack.
 
 #### Planned verification
 
@@ -647,7 +647,7 @@ In GDB with 64 MiB, stop at `hbreak *entry`, record EAX and EBX, then stop at `h
 
 After heap initialization, [thread_init()](../src/kernel/thread.c) registers a static boot descriptor (ID 0) once. Its stack belongs to the kernel image. Normal boot continues to the shell. Only the thread tests launch a worker. At step 14.2.2.4 with IF=DF=0, the test assigned ID 1, entry and a persistent argument to a private allocation. `thread_make_ready()` builds the frame and appends the ready worker. Since 14.2.2.5 the kernel assigns IDs. `thread_current()` returns the running descriptor.
 
-Call `thread_switch_to()` only with a published target. It rejects null, self, non-ready and missing-frame targets. It marks the outgoing thread ready, the target running and updates the current pointer before [context_switch()](../src/arch/i386/cpu/context.asm). The call returns only when the original stack resumes. On first entry RET reaches `thread_trampoline()`, which calls `entry(arg)`. A worker return prints a fatal message and calls `thread_fallback`. An unexpected trampoline RET reaches the same ASM target directly. CLI clears IF and the HLT loop requires no caller frame.
+Call `thread_switch_to()` only with a published target. It rejects null, self, non-ready and missing-frame targets. It marks the outgoing thread ready, the target running and updates the current pointer before [context_switch()](../src/arch/i386/cpu/context.asm). The call returns only when the original stack resumes. On first entry RET reaches `thread_trampoline()`, which calls `entry(arg)`. Since 14.2.6.3 a worker return calls thread_exit(). An unexpected RET from the trampoline itself reaches thread_fallback, where CLI clears IF and a HLT loop begins.
 
 Run `make build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. At 32, 64 and 128 MiB the [test](../src/kernel/tests/thread_test.c) passed two round trips, checking the argument, states, current descriptor and local values. The suspended worker retains its stack and descriptor. No automatic termination or scheduling exists.
 
@@ -862,3 +862,51 @@ With THREAD_TESTS=1 Boot blocks 1000 times. On the first IRQ0 Idle returns via I
 The test-only NASM function thread_test_idle_round(seed) calls thread_test_block(true) using i386 cdecl. The CHECK_SWITCH macro shared with thread_test_yield checks alignment before CALL, ESP, EBX, ESI, EDI, EBP and clear IF and DF. C checks thread states, two ticks per round, the Boot marker, the bottom marker on the Idle stack and saved ESP bounds. Heap statistics and free and used PMM frame counts matched before and after the test.
 
 After `make -B THREAD_TESTS=1` run `qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf` with an external timeout. At 32, 64 and 128 MiB the results were `[scheduler] Idle x 1000, 2000 ticks, context and memory: PASS` and `[thread] PASS`. The normal GRUB build in QEMU at 64 MiB handled help, ticks twice (376 and 461) and mem (65528 free heap payload bytes). The Houston> prompt returned. Tick readings depend on input timing. Boot blocking remains test-only.
+
+### 14.2.6.2. Termination handoff
+
+Following the [14.2.6.1 design](specs/thread_exit.md), private switch_to() now accepts THREAD_TERMINATED for ordinary workers. Boot can block and Idle can leave the CPU only as READY. Switching to Idle requires blocking or termination with scheduling enabled. Rejection precedes quantum reset, state changes and ESP writes. If a terminated call ever resumes after context_switch(), thread_fallback() halts the CPU.
+
+Only in THREAD_TESTS=1, thread_test_terminate() selects a ready peer or Idle with IF=DF=0. Rejection returns false. Success retains the stack and descriptor and never returns.
+
+After 1000 Idle rounds the test reuses three suspended workers. A terminates into B, then B into Boot. Boot blocks, C terminates into Idle and the second IRQ0 wakes Boot. Rejection checks cover Boot, Idle, IRQ0 and both guard types. To exercise Idle rejection with an eligible target, the test temporarily makes Boot ready with IF=0 and restores BLOCKED before STI. Checks cover list links, skipping terminated workers, direct switch rejection and unchanged heap and PMM statistics.
+
+After `make -B THREAD_TESTS=1` run `qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf` with an external timeout. At 32, 64 and 128 MiB the results were `[scheduler] Termination handoff to peer and Idle: PASS` and `[thread] PASS`. The normal Shell via GRUB at 64 MiB handled help, ticks (375 and 460) and mem.
+
+### 14.2.6.3. Explicit exit and worker return
+
+[thread_exit()](../include/kernel/thread.h) now terminates the current worker. After a normal return from entry(arg), thread_trampoline() calls it. The noreturn attribute tells GCC that control cannot return. The trampoline's emergency return address remains thread_fallback. Entry requires IF=0 or IF=1, DF=0, outside interrupts and guards.
+
+In [thread.c](../src/kernel/thread.c), thread_exit() disables maskable interrupts and calls terminate_current(). On rejection scheduler_error() prints a diagnostic and calls thread_fallback() for CLI and a HLT loop. The test wrapper uses the same internal path and returns false on rejection. Successful handoff retains the descriptor and stack for future reclamation. The [specification](specs/thread_exit.md) lists the restrictions.
+
+In [tests](../src/kernel/tests/thread_test.c) a failed CHECK disables IRQs, prints the line number and halts. The exit_order counter marks each worker's successful progress. In QEMU with 64 MiB GDB showed A returning through the trampoline (IF=1), B calling directly (IF=0) and C returning through the trampoline (IF=0) at thread_exit() entry. At context_switch() entry all three had IF=0 and outgoing state THREAD_TERMINATED with targets B, Boot and Idle respectively. After Boot wakes, the test repeats yield and delivers five consecutive IRQ0s with selection checks.
+
+The build and run commands in 14.2.6.2 at 32, 64 and 128 MiB produced `[thread] Worker return and explicit exit: PASS` and `[thread] PASS`. The normal Shell via GRUB at 64 MiB handled help, ticks (373 and 458) and mem.
+
+In separate VMs GDB redirected EIP to thread_exit(). Before scheduling was enabled, A handed off to Boot with B and C blocked. After RET Boot ESP matched the expected 0x15a6d0 in this build. A call from Boot, no ready peer before scheduler activation and individually setting irq_depth, irq_guard_depth and preempt_count to 1 each reached thread_fallback() with IF=0 and the same current thread still THREAD_RUNNING. These injected states complement the internal rejection checks inside real IRQ0 and guarded regions.
+
+### 14.2.6.4. Preemption and memory exhaustion at exit
+
+In the [test build](../src/kernel/tests/thread_test.c) test_exit_stress() runs instead of the normal suite in a fresh VM because each uses most of the heap. After `make -B THREAD_TESTS=1`, use QEMU with an external timeout and GDB with the test ELF. Run these commands in GDB for local debugging without a network port.
+
+```gdb
+file build/thread-tests/houston.elf
+target remote | qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf -display none -serial none -monitor none -S -gdb stdio
+tbreak *thread_run_tests
+continue
+set *(char*)&exit_stress = 1
+tbreak *cpu_halt
+tbreak *thread_fallback
+continue
+dump binary memory build/exit-stress.vga 0xb8000 0xb8fa0
+```
+
+VGA character bytes start at offset zero and alternate with attributes. Success reaches cpu_halt(). For tracing, break at thread_exit and context_switch before the final continue. At 32, 64 and 128 MiB the result was `[thread] Exit stress: 7 retained, 7792 free bytes: PASS`. Without setting exit_stress the normal suite reported `[thread] PASS` at all three sizes.
+
+The first worker was preempted on tick five and Boot switched back to it. Registers and a local marker were checked after IRQ return. The second worker spent five ticks under preempt_disable() and called preempt_enable() with IF=0. GDB showed need_reschedule=1 and ticks_left=0 on entry to thread_exit(). Handoff to Boot changed these to 0 and 5. Seven runs caused 16 switches, two per worker plus two for preemption of the first. The pending request caused no extra switch.
+
+Starting with 65528 free bytes, each pair consumed 8248 (32 descriptor, 8200 stack including alignment slack, 16 headers). The eighth attempt could not allocate a stack. After descriptor rollback heap statistics matched the pre-attempt snapshot. Used and free PMM frame counts stayed unchanged. Checks covered the seven descriptors in order, tail ID 7, terminal states, ESP bounds, stack markers and rejection of restarts. This is the stack allocation limit for this configuration. Smaller objects can still fit.
+
+In a separate 64 MiB VM GDB set Boot to BLOCKED at the first thread_exit() entry, restored Boot to READY at idle_loop entry and redirected EIP to thread_exit(). Execution reached thread_fallback before switching with `FATAL: Invalid scheduler transition`. Idle stayed RUNNING, Boot READY and IF=0. This was an injected contract violation. The normal Shell via GRUB at 64 MiB handled help, ticks (364 and 449) and mem.
+
+In the normal 64 MiB test run GDB recorded two calls to pic_send_eoi(0) for two IRQ0 ticks during C → Idle → Boot. Boot received a full 5-tick quantum. After RET EIP=0x101aa1, ESP=0x15b6f0 matched the expected value and IF=0. Addresses apply to this build.

@@ -11,8 +11,9 @@
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
+        cpu_interrupts_disable(); \
         printk("[thread] FAIL at line %u\n", (unsigned)__LINE__); \
-        return; \
+        thread_fallback(); \
     } \
 } while (0)
 
@@ -164,6 +165,18 @@ static bool idle_selection_matches(void)
            !c.next && !idle.next && idle.state == THREAD_READY;
 }
 
+static bool terminating;
+static unsigned exit_order;
+static volatile bool irq_rejected;
+static volatile bool idle_rejected;
+
+static void try_irq_termination(void)
+{
+    pic_mask_irq(0);
+    timer_handler();
+    irq_rejected = !thread_test_terminate();
+}
+
 static void test_worker(void *arg)
 {
     unsigned i = thread_current()->id - 1;
@@ -220,6 +233,35 @@ static void test_worker(void *arg)
         /* The last transfer in each series returns C to the boot stack. */
         struct thread *next = visits == target - 1 ? boot : workers[(i + 1) % WORKERS];
         CHECK(thread_switch_to(next));
+        if (terminating) {
+            CHECK(thread_current() == self && self->state == THREAD_RUNNING);
+            CHECK(i == exit_order && marker == patterns[i]);
+            if (i == 0) {
+                uint32_t *saved = self->saved_esp;
+                uint32_t *other = workers[1]->saved_esp;
+                pic_register_handler(0, try_irq_termination);
+                pic_unmask_irq(0);
+                CHECK(thread_test_irq() && irq_rejected);
+                pic_register_handler(0, timer_handler);
+                preempt_disable();
+                CHECK(!thread_test_terminate());
+                preempt_enable();
+                uint32_t flags = thread_irq_save();
+                CHECK(!thread_test_terminate());
+                thread_irq_restore(flags);
+                CHECK(thread_current() == self && self->state == THREAD_RUNNING);
+                CHECK(workers[1]->state == THREAD_READY);
+                CHECK(self->saved_esp == saved && workers[1]->saved_esp == other);
+            }
+            ++exit_order;
+            if (i == 1) {
+                thread_exit();
+            }
+            if (i == 0) {
+                cpu_interrupts_enable();
+            }
+            return; /* A returns with IF=1, C with IF=0 and a wake IRQ armed. */
+        }
     }
 }
 
@@ -333,6 +375,14 @@ static volatile bool pending_seen;
 
 void thread_test_before_halt(void)
 {
+    if (terminating && !idle_rejected) {
+        /* Supply a valid target with IF clear to isolate the Idle rejection. */
+        CHECK(boot->state == THREAD_BLOCKED);
+        boot->state = THREAD_READY;
+        idle_rejected = !thread_test_terminate();
+        CHECK(thread_current() == observed_idle && boot->state == THREAD_READY);
+        boot->state = THREAD_BLOCKED;
+    }
     if (wake_tick != 1) {
         return;
     }
@@ -397,8 +447,96 @@ static void wake_pair(void)
     }
 }
 
+/* Select in GDB at thread_run_tests entry. Retained stacks require a fresh VM. */
+static volatile bool exit_stress;
+static unsigned finished;
+
+static void exit_worker(void *arg)
+{
+    (void)arg;
+    struct thread *self = thread_current();
+    volatile uint32_t marker = self->id;
+    CHECK(cpu_interrupts_save() & EFLAGS_IF);
+    CHECK(self->id == finished + 1);
+
+    /* Worker 1 is preempted on expiry. Worker 2 keeps the request pending
+     * by leaving its guard with IF clear, then exits with no guard held. */
+    if (self->id <= 2) {
+        if (self->id == 2) {
+            preempt_disable();
+        }
+        for (unsigned i = 0; i < SCHEDULER_QUANTUM_TICKS; ++i) {
+            CHECK(run_tick());
+        }
+        if (self->id == 2) {
+            preempt_enable();
+        }
+    }
+    CHECK(thread_current() == self && marker == self->id);
+    ++finished;
+    thread_exit();
+}
+
+static void test_exit_stress(void)
+{
+    struct thread *retained[7]; /* 64 KiB fits seven 8248-byte pairs. */
+    heap_stats_t stats;
+    volatile uint32_t marker = 0xabcdef01;
+    uint32_t used = pmm_get_used_frames();
+    uint32_t free_frames = pmm_get_free_frames();
+    boot = thread_current();
+    CHECK(boot && !boot->next && heap_get_stats(&stats));
+    CHECK(stats.free_bytes == 65528);
+    scheduler_enable();
+    pic_register_handler(0, single_tick_irq);
+
+    for (unsigned i = 0; i < 7; ++i) {
+        uint32_t start = pit_get_ticks();
+        struct thread *t = thread_create(exit_worker, NULL);
+        CHECK(t && t->id == i + 1 && !t->next);
+        retained[i] = t;
+        *(volatile uint32_t *)t->stack_base = t->id;
+        CHECK(heap_get_stats(&stats));
+        CHECK(stats.free_bytes == 65528 - 8248 * (i + 1));
+        CHECK(thread_switch_to(t));
+        if (i == 0) {
+            CHECK(!finished && t->state == THREAD_READY);
+            CHECK(pit_get_ticks() - start == SCHEDULER_QUANTUM_TICKS);
+            CHECK(thread_switch_to(t)); /* Finish the suspended IRQ return. */
+        }
+        CHECK(finished == i + 1 && t->state == THREAD_TERMINATED);
+        CHECK(pit_get_ticks() - start == (i < 2 ? SCHEDULER_QUANTUM_TICKS : 0));
+        CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+        CHECK(marker == 0xabcdef01 && !(cpu_interrupts_save() & EFLAGS_IF));
+        CHECK(same_heap(&stats));
+    }
+    pic_register_handler(0, timer_handler);
+    /* The descriptor fits, but its stack cannot. Roll back the descriptor. */
+    CHECK(!thread_create(exit_worker, NULL) && same_heap(&stats));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    struct thread *t = boot->next;
+    for (unsigned i = 0; i < 7; ++i) {
+        CHECK(t == retained[i] && t->id == i + 1 && t->state == THREAD_TERMINATED);
+        uintptr_t base = (uintptr_t)t->stack_base;
+        uintptr_t esp = (uintptr_t)t->saved_esp;
+        CHECK(esp >= base + 4 && esp <= base + t->stack_size - 20);
+        CHECK(*(volatile uint32_t *)base == t->id && !thread_switch_to(t));
+        t = t->next;
+    }
+    CHECK(!t && !thread_test_pick_next());
+    thread_yield();
+    CHECK(thread_current() == boot && marker == 0xabcdef01);
+    printk("[thread] Exit stress: %u retained, %u free bytes: PASS\n",
+           finished, (unsigned)stats.free_bytes);
+}
+
 void thread_run_tests(void)
 {
+    if (exit_stress) {
+        test_exit_stress();
+        return;
+    }
+
     heap_stats_t empty, before;
     struct thread *threads[7]; /* Seven 8248-byte pairs fit in 64 KiB. */
 
@@ -947,5 +1085,46 @@ void thread_run_tests(void)
     CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
     printk("[scheduler] Idle x %u, %u ticks, context and memory: PASS\n",
            IDLE_ROUNDS, IDLE_ROUNDS * wake_tick);
+    /* Reuse the suspended manual workers. A -> B -> Boot, then C -> Idle. */
+    terminating = true;
+    workers[0]->state = THREAD_READY;
+    workers[1]->state = THREAD_READY;
+    old_boot_esp = boot->saved_esp;
+    CHECK(!thread_test_terminate());
+    CHECK(boot->saved_esp == old_boot_esp && boot->state == THREAD_RUNNING);
+    CHECK(thread_current() == boot && thread_test_pick_next() == workers[0]);
+    CHECK(thread_switch_to(workers[0]));
+    CHECK(exit_order == 2 && thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(!thread_test_pick_next() && boot_marker == 0xabcdef01);
+
+    workers[2]->state = THREAD_READY;
+    idle_ticks = 0;
+    pic_register_handler(0, wake_boot);
+    pic_unmask_irq(0);
+    CHECK(thread_test_block(false));
+    pic_mask_irq(0);
+    pic_register_handler(0, timer_handler);
+    CHECK(exit_order == WORKERS && idle_rejected && idle_ticks == wake_tick);
+    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(!(cpu_interrupts_save() & EFLAGS_IF) && boot_marker == 0xabcdef01);
+    CHECK(idle->state == THREAD_READY && *idle_guard == 0x1d1e1d1e);
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        struct thread *t = workers[i];
+        CHECK(t->state == THREAD_TERMINATED && t->saved_esp);
+        CHECK(t->next == (i + 1 < WORKERS ? workers[i + 1] : peer));
+        CHECK(!thread_switch_to(t));
+    }
+    pic_register_handler(0, single_tick_irq);
+    for (unsigned i = 0; i < SCHEDULER_QUANTUM_TICKS; ++i) {
+        thread_yield();
+        CHECK(run_tick());
+        CHECK(thread_current() == boot && !thread_test_pick_next());
+    }
+    pic_register_handler(0, timer_handler);
+    CHECK(boot_marker == 0xabcdef01 && !(cpu_interrupts_save() & EFLAGS_IF));
+    CHECK(same_heap(&before));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    printk("[scheduler] Termination handoff to peer and Idle: PASS\n");
+    printk("[thread] Worker return and explicit exit: PASS\n");
     printk("[thread] PASS\n");
 }

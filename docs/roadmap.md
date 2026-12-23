@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 14.2.5 [Idle](specs/idle.md) is complete. Next, design thread termination.
+Stage 14.2.6 [Thread termination](specs/thread_exit.md) is complete. Next, design resource reclamation for terminated threads.
 
 ---
 
@@ -646,7 +646,11 @@ Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statisti
   - [x] 14.2.5.6. Verify a pending IRQ0 before STI.
   - [x] 14.2.5.7. Verify selection order when leaving Idle with two ready workers.
   - [x] 14.2.5.8. Verify 1000 Idle rounds at 32, 64 and 128 MiB and normal Shell boot.
-- [ ] Implement thread termination.
+- [x] 14.2.6. Implement thread termination.
+  - [x] 14.2.6.1. Prepare the [thread termination design and test plan](specs/thread_exit.md).
+  - [x] 14.2.6.2. Implement and verify the internal termination handoff.
+  - [x] 14.2.6.3. Implement thread_exit() and natural termination on worker return.
+  - [x] 14.2.6.4. Verify preemption, pending rescheduling, Idle rejection and memory exhaustion.
 - [ ] Release resources when a task finishes.
 - [ ] Avoid complex priorities and SMP.
 

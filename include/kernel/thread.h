@@ -39,6 +39,11 @@ struct thread *thread_current(void);
  */
 struct thread *thread_create(thread_entry_t entry, void *arg);
 
+/* End the current worker, also on return from entry(arg). Ring 0, DF=0,
+ * either IF, outside interrupts and guards. Boot and Idle cannot exit.
+ * Invalid calls halt. The kernel retains the descriptor and stack. */
+void thread_exit(void) __attribute__((noreturn));
+
 /* Switch to a published READY thread with IF=DF=0 outside IRQs and guards. Returns true only on resumption. */
 bool thread_switch_to(struct thread *next);
 
