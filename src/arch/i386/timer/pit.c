@@ -1,6 +1,7 @@
 /* Houston - PIT (Programmable Interval Timer) implementation */
 
 #include "arch/i386/pit.h"
+#include "kernel/thread.h"
 #include "arch/i386/io.h"
 #include "arch/i386/cpu.h"
 #include "kernel/console/printk.h"
@@ -12,6 +13,7 @@ static volatile uint32_t tick_count = 0;
 /* Timer IRQ0 handler — increments tick counter. */
 void timer_handler(void) {
     tick_count++;
+    scheduler_tick();
 }
 
 uint32_t pit_get_ticks(void) {

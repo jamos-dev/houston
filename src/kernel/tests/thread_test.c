@@ -1,6 +1,10 @@
 #include "kernel/tests/thread_test.h"
 #include "kernel/thread.h"
 #include "arch/i386/context.h"
+#include "arch/i386/cpu.h"
+#include "arch/i386/pic.h"
+#include "arch/i386/io.h"
+#include "arch/i386/pit.h"
 #include "kernel/console/printk.h"
 #include "kernel/memory/heap.h"
 #include "kernel/memory/pmm.h"
@@ -116,6 +120,50 @@ static bool selection_matches(struct thread *expected)
     return !t;
 }
 
+/* Model blocking and wakeups without touching the live Boot or Idle state. */
+static bool idle_selection_matches(void)
+{
+    struct thread idle = { .id = UINT32_MAX, .state = THREAD_RUNNING };
+    struct thread a = { .id = 1 };
+    struct thread b = { .id = 2 };
+    struct thread c = { .id = 3 };
+    a.next = &b;
+    b.next = &c;
+
+    if (thread_test_select(NULL, &idle, &idle)) {
+        return false;
+    }
+
+    /* Each bit makes one ordinary thread ready. Expected order is A, B, C. */
+    for (unsigned mask = 0; mask < 8; ++mask) {
+        a.state = mask & 1 ? THREAD_READY : THREAD_BLOCKED;
+        b.state = mask & 2 ? THREAD_READY : THREAD_BLOCKED;
+        c.state = mask & 4 ? THREAD_READY : THREAD_BLOCKED;
+        struct thread *first = mask & 1 ? &a : mask & 2 ? &b : mask & 4 ? &c : NULL;
+        if (thread_test_select(&a, &idle, &idle) != first) {
+            return false;
+        }
+    }
+
+    /* B would block. A is reachable only by wrapping past C. */
+    idle.state = THREAD_READY;
+    b.state = THREAD_BLOCKED;
+    if (thread_test_select(&a, &b, &idle) != &c) {
+        return false;
+    }
+    c.state = THREAD_BLOCKED;
+    if (thread_test_select(&a, &b, &idle) != &a) {
+        return false;
+    }
+    a.state = THREAD_BLOCKED;
+    if (thread_test_select(&a, &b, &idle) != &idle || b.state != THREAD_BLOCKED) {
+        return false;
+    }
+    b.state = THREAD_RUNNING;
+    return !thread_test_select(&a, &b, &idle) && a.next == &b && b.next == &c &&
+           !c.next && !idle.next && idle.state == THREAD_READY;
+}
+
 static void test_worker(void *arg)
 {
     unsigned i = thread_current()->id - 1;
@@ -172,6 +220,180 @@ static void test_worker(void *arg)
         /* The last transfer in each series returns C to the boot stack. */
         struct thread *next = visits == target - 1 ? boot : workers[(i + 1) % WORKERS];
         CHECK(thread_switch_to(next));
+    }
+}
+
+/* Mask after each delivery so the test controls every scheduling request. */
+static volatile unsigned deliveries;
+static volatile unsigned stage;
+static bool boot_woken;
+
+static void request_irq(void)
+{
+    pic_mask_irq(0);
+    ++deliveries;
+    scheduler_request();
+    scheduler_request();
+}
+
+/* Deliver exactly one real PIT tick per probe, including across a switch. */
+static void single_tick_irq(void)
+{
+    pic_mask_irq(0);
+    timer_handler();
+}
+
+static bool run_tick(void)
+{
+    uint32_t before = pit_get_ticks();
+    pic_unmask_irq(0);
+    return thread_test_irq() && pit_get_ticks() - before == 1;
+}
+
+static void irq_worker(void *arg)
+{
+    (void)arg;
+    volatile uint32_t marker = 0x13572468;
+    CHECK(cpu_interrupts_save() & EFLAGS_IF);
+    CHECK(deliveries == 1);
+    stage = 1;
+    pic_unmask_irq(0);
+    CHECK(thread_test_irq());
+    cpu_interrupts_enable();
+    for (;;) {
+        CHECK(marker == 0x13572468);
+        ++stage;
+        if (boot->state == THREAD_BLOCKED) {
+            /* All other workers are blocked. A yield must keep us running. */
+            struct thread *self = thread_current();
+            uint32_t *saved = boot->saved_esp;
+            CHECK(saved && !thread_test_pick_next() && !boot_woken);
+            thread_yield();
+            CHECK(thread_current() == self && self->state == THREAD_RUNNING);
+            CHECK(marker == 0x13572468 && (cpu_interrupts_save() & EFLAGS_IF));
+            CHECK(boot->state == THREAD_BLOCKED && boot->saved_esp == saved);
+            CHECK(!thread_switch_to(boot));
+            boot->state = THREAD_READY;
+            CHECK(thread_test_pick_next() == boot);
+            boot_woken = true;
+            cpu_interrupts_enable();
+        }
+        thread_yield();
+        CHECK(cpu_interrupts_save() & EFLAGS_IF);
+        cpu_interrupts_enable();
+    }
+}
+
+/* Observe the outgoing thread before the PIC dispatcher sends EOI.
+ * No logging, thread selection or manual requests in this handler. */
+#define SPIN_ROUNDS 1000u
+#define GUARDED_ROUNDS 16u
+#define SPIN_TICKS (SPIN_ROUNDS * (WORKERS + 1) * SCHEDULER_QUANTUM_TICKS)
+static uint32_t progress[WORKERS];
+static struct thread *spinners[WORKERS];
+static uint32_t last_progress[WORKERS];
+static unsigned completed[WORKERS];
+static unsigned first_bad_tick;
+static volatile unsigned observed;
+
+static void observe_tick(void)
+{
+    unsigned tick = observed;
+    timer_handler();
+    if (tick >= SPIN_TICKS) {
+        return;
+    }
+    unsigned slice = tick / SCHEDULER_QUANTUM_TICKS;
+    unsigned slot = slice % (WORKERS + 1);
+    struct thread *expected = slot ? spinners[slot - 1] : boot;
+    if (thread_current() != expected && !first_bad_tick) {
+        first_bad_tick = tick + 1;
+    }
+    if (slot && (tick + 1) % SCHEDULER_QUANTUM_TICKS == 0) {
+        unsigned i = slot - 1;
+        uint32_t now = progress[i];
+        /* Unsigned subtraction also covers a counter wrap between samples.
+         * A failed ASM probe stops at zero and cannot make further progress. */
+        if (now && now - last_progress[i] != 0) {
+            ++completed[i];
+        }
+        last_progress[i] = now;
+    }
+    observed = tick + 1;
+    if (observed == SPIN_TICKS) {
+        pic_mask_irq(0);
+    }
+}
+
+#define IDLE_ROUNDS 1000u
+static struct thread *volatile observed_idle;
+static volatile unsigned idle_ticks;
+static volatile unsigned wake_tick;
+static volatile bool pending_seen;
+
+void thread_test_before_halt(void)
+{
+    if (wake_tick != 1) {
+        return;
+    }
+
+    /* OCW3 selects the master PIC request register. Bit 0 is IRQ0.
+     * IF stays clear. Only the external test timeout can stop a dead PIT. */
+    const uint8_t read_irr = 0x0a;
+    outb(PIC1_PORT, read_irr);
+    while (!(inb(PIC1_PORT) & 1u)) {
+    }
+    pending_seen = true;
+}
+
+static void wake_boot(void)
+{
+    timer_handler();
+    struct thread *idle = thread_current();
+    CHECK(idle->id == UINT32_MAX && idle->state == THREAD_RUNNING);
+    CHECK(boot->state == THREAD_BLOCKED);
+    observed_idle = idle;
+    if (++idle_ticks == wake_tick) {
+        boot->state = THREAD_READY;
+        scheduler_request();
+    }
+}
+
+static volatile bool reverse_wakeup;
+static volatile bool pair_failed;
+
+/* Tick zero wakes both workers. Sample each outgoing quantum before EOI.
+ * Boot becomes eligible only on B's last tick, without a forced switch. */
+static void wake_pair(void)
+{
+    timer_handler();
+    unsigned tick = idle_ticks++;
+    struct thread *current = thread_current();
+    if (boot->state != THREAD_BLOCKED || current->state != THREAD_RUNNING) {
+        pair_failed = true;
+    }
+    if (!tick) {
+        if (current->id != UINT32_MAX || spinners[0]->state != THREAD_BLOCKED ||
+            spinners[1]->state != THREAD_BLOCKED) {
+            pair_failed = true;
+        }
+        /* Keep the two publication orders observable even with optimization. */
+        unsigned first = reverse_wakeup ? 1 : 0;
+        volatile struct thread *a = spinners[first];
+        volatile struct thread *b = spinners[1 - first];
+        a->state = THREAD_READY;
+        b->state = THREAD_READY;
+        scheduler_request();
+        return;
+    }
+
+    unsigned slot = tick <= SCHEDULER_QUANTUM_TICKS ? 0 : 1;
+    if (current != spinners[slot] || spinners[1 - slot]->state != THREAD_READY) {
+        pair_failed = true;
+    }
+    if (tick == 2 * SCHEDULER_QUANTUM_TICKS) {
+        pic_mask_irq(0);
+        boot->state = THREAD_READY;
     }
 }
 
@@ -300,7 +522,13 @@ void thread_run_tests(void)
     CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
     CHECK(!boot->saved_esp && !boot->next && same_heap(&empty));
     printk("[scheduler] Single thread yield: PASS\n");
+    CHECK(thread_test_idle_context());
+    CHECK(idle_selection_matches());
+    CHECK(thread_current() == boot && !boot->next && selection_matches(NULL));
+    CHECK(thread_test_idle_context() && same_heap(&empty));
+    printk("[scheduler] Idle selection: PASS\n");
     CHECK(!thread_init() && !thread_switch_to(NULL) && !thread_switch_to(boot));
+    CHECK(thread_test_idle_context());
     CHECK(!thread_create(NULL, &visits) && same_heap(&empty));
     CHECK(!boot->next && thread_current() == boot);
 
@@ -475,6 +703,249 @@ void thread_run_tests(void)
         printk("[thread] %u transfers, %u visits per worker: PASS\n",
                target, visits / WORKERS);
     }
-    /* The three suspended workers retain their stacks. */
+    /* Keep the manual workers suspended. Only Boot and the new peer run. */
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        workers[i]->state = THREAD_BLOCKED;
+    }
+    scheduler_enable();
+    pic_register_handler(0, request_irq);
+    pic_unmask_irq(0);
+    CHECK(thread_test_irq()); /* No READY peer. */
+    CHECK(deliveries == 1);
+    deliveries = 0;
+    struct thread *peer = thread_create(irq_worker, NULL);
+    CHECK(peer);
+    pic_unmask_irq(0);
+    CHECK(thread_test_irq()); /* Boot IRQ -> new peer -> Boot IRQ. */
+    CHECK(stage == 1 && deliveries == 2 && thread_current() == boot);
+    cpu_interrupts_enable();
+    thread_yield(); /* Resume the peer's IRQ frame. */
+    CHECK(stage == 2);
+
+    CHECK(cpu_interrupts_save() & EFLAGS_IF);
+    pic_unmask_irq(0);
+    CHECK(thread_test_irq()); /* Resume a suspended yield from IRQ exit. */
+    CHECK(stage == 3 && deliveries == 3);
+    cpu_interrupts_enable();
+
+    preempt_disable();
+    preempt_disable();
+    cpu_interrupts_disable();
+    pic_unmask_irq(0);
+    cpu_enable_and_halt();
+    CHECK(deliveries == 4 && stage == 3);
+    preempt_enable();
+    CHECK(stage == 3);
+    preempt_enable();
+    CHECK(stage == 4);
+
+    preempt_disable();
+    cpu_interrupts_disable();
+    pic_unmask_irq(0);
+    cpu_enable_and_halt();
+    uint32_t outer = thread_irq_save();
+    uint32_t inner = thread_irq_save();
+    CHECK((outer & EFLAGS_IF) && !(inner & EFLAGS_IF));
+    preempt_enable(); /* IF=0, defer until the outer restore. */
+    thread_irq_restore(inner);
+    CHECK(stage == 4 && deliveries == 5);
+    thread_irq_restore(outer);
+    CHECK(stage == 5 && (cpu_interrupts_save() & EFLAGS_IF));
+    CHECK(boot_marker == 0xabcdef01 && peer->state == THREAD_READY);
+    printk("[scheduler] IRQ return and deferred requests: PASS\n");
+
+    pic_register_handler(0, single_tick_irq);
+    uint32_t start = pit_get_ticks();
+    peer->state = THREAD_BLOCKED;
+    for (unsigned i = 0; i < SCHEDULER_QUANTUM_TICKS; ++i) {
+        CHECK(run_tick() && stage == 5);
+    }
+    peer->state = THREAD_READY;
+    for (unsigned i = 1; i < SCHEDULER_QUANTUM_TICKS; ++i) {
+        CHECK(run_tick() && stage == 5);
+    }
+    CHECK(run_tick() && stage == 6);
+
+    preempt_disable();
+    for (unsigned i = 0; i < SCHEDULER_QUANTUM_TICKS + 2; ++i) {
+        CHECK(run_tick() && stage == 6);
+    }
+    /* The probe returns with IF clear. Allow the final release to switch. */
+    cpu_interrupts_enable();
+    preempt_enable();
+    CHECK(stage == 7 && (cpu_interrupts_save() & EFLAGS_IF));
+    for (unsigned i = 1; i < SCHEDULER_QUANTUM_TICKS; ++i) {
+        CHECK(run_tick() && stage == 7);
+    }
+    CHECK(run_tick() && stage == 8);
+    CHECK(pit_get_ticks() - start == 4 * SCHEDULER_QUANTUM_TICKS + 2);
+    printk("[scheduler] PIT quantum and deferred expiry: PASS\n");
+
+    /* Hold two nested guards for two extra ticks after each expiry. */
+    start = pit_get_ticks();
+    for (unsigned round = 0; round < GUARDED_ROUNDS; ++round) {
+        unsigned prior = stage;
+        preempt_disable();
+        preempt_disable();
+        for (unsigned tick = 0; tick < SCHEDULER_QUANTUM_TICKS + 2; ++tick) {
+            CHECK(run_tick() && stage == prior);
+        }
+        cpu_interrupts_enable();
+        preempt_enable();
+        CHECK(stage == prior);
+        preempt_enable();
+        CHECK((cpu_interrupts_save() & EFLAGS_IF) && stage == prior + 1);
+    }
+    CHECK(pit_get_ticks() - start == GUARDED_ROUNDS * (SCHEDULER_QUANTUM_TICKS + 2));
+    printk("[scheduler] Nested deferred expiry x %u: PASS\n", GUARDED_ROUNDS);
+
+    /* Rejections must leave Boot running and both saved stacks untouched. */
+    uint32_t *old_boot_esp = boot->saved_esp;
+    uint32_t *peer_esp = peer->saved_esp;
+    peer->state = THREAD_BLOCKED;
+    CHECK(!thread_test_block(false) && peer->state == THREAD_BLOCKED);
+    peer->state = THREAD_READY;
+    peer->saved_esp = NULL;
+    CHECK(!thread_test_block(false) && !peer->saved_esp);
+    peer->saved_esp = peer_esp;
+    preempt_disable();
+    CHECK(!thread_test_block(false));
+    preempt_enable();
+    uint32_t guard = thread_irq_save();
+    CHECK(!thread_test_block(false));
+    thread_irq_restore(guard);
+    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(boot->saved_esp == old_boot_esp && peer->saved_esp == peer_esp);
+    CHECK(peer->state == THREAD_READY && !(cpu_interrupts_save() & EFLAGS_IF));
+
+    unsigned before_block = stage;
+    cpu_interrupts_enable();
+    CHECK(thread_test_block(false));
+    CHECK(cpu_interrupts_save() & EFLAGS_IF);
+    CHECK(boot_woken && stage == before_block + 1 && boot_marker == 0xabcdef01);
+    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(peer->state == THREAD_READY && thread_test_idle_context());
+    printk("[scheduler] Blocking handoff and wakeup: PASS\n");
+
+    /* Start at a fresh quantum. The four earlier workers remain blocked. */
+    peer->state = THREAD_BLOCKED;
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        spinners[i] = thread_create(thread_test_spin, &progress[i]);
+        CHECK(spinners[i]);
+        *(volatile uint32_t *)spinners[i]->stack_base = patterns[i];
+    }
+    CHECK(heap_get_stats(&before));
+    used = pmm_get_used_frames();
+    free_frames = pmm_get_free_frames();
+    start = pit_get_ticks();
+    pic_register_handler(0, observe_tick);
+    pic_unmask_irq(0);
+    cpu_interrupts_enable();
+    while (observed < SPIN_TICKS) {
+        /* Boot competes for CPU time just like the three workers. */
+    }
+    CHECK(cpu_interrupts_save() & EFLAGS_IF);
+    pic_register_handler(0, timer_handler);
+    CHECK(pit_get_ticks() - start == SPIN_TICKS);
+    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(boot_marker == 0xabcdef01);
+    CHECK(observed == SPIN_TICKS && !first_bad_tick);
+    CHECK(same_heap(&before));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    printk("[scheduler] Heap and PMM stable: PASS\n");
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        struct thread *t = spinners[i];
+        uintptr_t base = (uintptr_t)t->stack_base;
+        uintptr_t esp = (uintptr_t)t->saved_esp;
+        CHECK(t->state == THREAD_READY && *(volatile uint32_t *)base == patterns[i]);
+        CHECK(esp >= base + 4 && esp <= base + t->stack_size - 20);
+        CHECK(completed[i] == SPIN_ROUNDS);
+        printk("[scheduler] Worker %u: %u active slices\n", i, completed[i]);
+    }
+    printk("[scheduler] Boot A B C x %u, %u ticks without yield: PASS\n",
+           SPIN_ROUNDS, SPIN_TICKS);
+    CHECK(thread_test_idle_context());
+    printk("[thread] Idle context intact: PASS\n");
+    /* Only Boot remains runnable. Re-enter Idle to resume its saved IRQ frame. */
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        spinners[i]->state = THREAD_BLOCKED;
+    }
+    pic_register_handler(0, wake_boot);
+    pic_unmask_irq(0);
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        wake_tick = pass == 0 ? 1 : SCHEDULER_QUANTUM_TICKS + 1;
+        idle_ticks = 0;
+        start = pit_get_ticks();
+        CHECK(thread_test_block(true));
+        CHECK(!(cpu_interrupts_save() & EFLAGS_IF));
+        CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+        CHECK(boot_marker == 0xabcdef01);
+        CHECK(idle_ticks == wake_tick);
+        CHECK(pass != 0 || pending_seen);
+        CHECK(pit_get_ticks() - start == idle_ticks);
+    }
+    pic_mask_irq(0);
+    pic_register_handler(0, timer_handler);
+    printk("[scheduler] Pending IRQ0 before STI: PASS\n");
+    printk("[scheduler] Idle wait and IRQ0 wakeup: PASS\n");
+    pic_register_handler(0, wake_pair);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        reverse_wakeup = pass != 0;
+        idle_ticks = 0;
+        CHECK(spinners[0]->next == spinners[1]);
+        for (unsigned i = 0; i < WORKERS; ++i) {
+            last_progress[i] = progress[i];
+        }
+        start = pit_get_ticks();
+        pic_unmask_irq(0);
+        CHECK(thread_test_block(true));
+        CHECK(!(cpu_interrupts_save() & EFLAGS_IF));
+        CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+        CHECK(boot_marker == 0xabcdef01 && !pair_failed);
+        CHECK(idle_ticks == 1 + 2 * SCHEDULER_QUANTUM_TICKS);
+        CHECK(pit_get_ticks() - start == idle_ticks);
+        CHECK(spinners[2]->state == THREAD_BLOCKED && progress[2] == last_progress[2]);
+        for (unsigned i = 0; i < 2; ++i) {
+            struct thread *t = spinners[i];
+            uintptr_t base = (uintptr_t)t->stack_base;
+            uintptr_t esp = (uintptr_t)t->saved_esp;
+            CHECK(t->state == THREAD_READY && *(volatile uint32_t *)base == patterns[i]);
+            CHECK(esp >= base + 4 && esp <= base + t->stack_size - 20);
+            CHECK(progress[i] && progress[i] != last_progress[i]);
+            t->state = THREAD_BLOCKED;
+        }
+    }
+    pic_register_handler(0, timer_handler);
+    printk("[scheduler] Idle to A B Boot in both wake orders: PASS\n");
+    /* Two ticks exercise both an ordinary IRET and a wakeup on each round. */
+    struct thread *idle = observed_idle;
+    CHECK(idle && idle->state == THREAD_READY);
+    uintptr_t base = (uintptr_t)idle->stack_base;
+    volatile uint32_t *idle_guard = (volatile uint32_t *)base;
+    *idle_guard = 0x1d1e1d1e;
+    CHECK(heap_get_stats(&before));
+    used = pmm_get_used_frames();
+    free_frames = pmm_get_free_frames();
+    wake_tick = 2;
+    start = pit_get_ticks();
+    pic_register_handler(0, wake_boot);
+    pic_unmask_irq(0);
+    for (unsigned round = 0; round < IDLE_ROUNDS; ++round) {
+        idle_ticks = 0;
+        CHECK(thread_test_idle_round(boot_marker + round));
+        CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+        CHECK(boot_marker == 0xabcdef01 && idle_ticks == wake_tick);
+        CHECK(observed_idle == idle && idle->state == THREAD_READY);
+        uintptr_t esp = (uintptr_t)idle->saved_esp;
+        CHECK(esp >= base + 4 && esp <= base + idle->stack_size - 20);
+        CHECK(*idle_guard == 0x1d1e1d1e);
+    }
+    pic_mask_irq(0);
+    pic_register_handler(0, timer_handler);
+    CHECK(pit_get_ticks() - start == IDLE_ROUNDS * wake_tick);
+    CHECK(same_heap(&before));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    printk("[scheduler] Idle x %u, %u ticks, context and memory: PASS\n",
+           IDLE_ROUNDS, IDLE_ROUNDS * wake_tick);
     printk("[thread] PASS\n");
 }

@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 14.1.8.2. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 14.2.5.8. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -446,7 +446,7 @@ The dispatcher `pic_handler()` validates `frame->vector` and computes the IRQ nu
 
 Only for IRQ7 and IRQ15 does the dispatcher first check bit 7 of the corresponding controller's in-service register (ISR). If clear, it skips the device handler. A spurious IRQ7 needs no EOI. For a spurious IRQ15 only the master receives an EOI to finish servicing cascade line IRQ2.
 
-The [PIT](../src/arch/i386/timer/pit.c) uses channel 0 in mode 3. For a target of 100 Hz, divisor 11931 gives a calculated frequency of about 100.006873 Hz. On each IRQ0, `timer_handler()` increments `static volatile uint32_t tick_count`. The PIC dispatcher acknowledges the IRQ.
+The [PIT](../src/arch/i386/timer/pit.c) uses channel 0 in mode 3. For a target of 100 Hz, divisor 11931 gives a calculated frequency of about 100.006873 Hz. On each IRQ0, `timer_handler()` increments `static volatile uint32_t tick_count` and calls `scheduler_tick()`. The PIC dispatcher acknowledges the IRQ.
 
 ### Test results and coverage limits
 
@@ -538,7 +538,7 @@ Test 13 checks all statistics fields, `NULL`, alignment, fragmentation, coalesci
 The kernel has no preemptive scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
 
 <a id="thread-context"></a>
-## 12. Kernel threads (14.1–14.2.3.5)
+## 12. Kernel threads (14.1–14.2.4.7)
 
 [thread.h](../include/kernel/thread.h) defines the types. The switch routine is linked. Manual launch works in tests. The kernel supports thread_create() and cooperative Round Robin. The design assumes one CPU, Ring 0 and a shared address space with a common CR3.
 
@@ -599,7 +599,7 @@ Build with `make build THREAD_LIST_TESTS=1` and run `qemu-system-i386 -kernel bu
 
 The interface is `struct thread *thread_create(thread_entry_t entry, void *arg);`. Call it after heap and thread initialization, outside IRQ handlers with IF=0. It preserves IF. A valid `entry` receives the borrowed `arg`, which may be `NULL`. The caller keeps the argument alive through its last use. Success returns a borrowed descriptor valid until reclamation. Creation never switches stacks.
 
-The kernel thread module owns one private list of all threads and a `current_thread` pointer. Initialize them once with a static boot descriptor (ID 0, `THREAD_RUNNING`, no entry function). Its linker-provided stack stays outside the heap. The first switch saves its ESP. Never free the boot descriptor or stack. Assign increasing 32-bit IDs from 1. Advance only after insertion. After assigning `UINT32_MAX`, reserve the wrapped value 0 as an exhaustion marker and reject further creation.
+The kernel thread module owns one private list of ordinary threads and a `current_thread` pointer. Initialize them once with a static boot descriptor (ID 0, `THREAD_RUNNING`, no entry function). Its linker-provided stack stays outside the heap. The first switch saves its ESP. Never free the boot descriptor or stack. Assign increasing 32-bit IDs from 1. Advance only after insertion. The last available ID is `UINT32_MAX - 1`. Idle reserves `UINT32_MAX`.
 
 #### Allocation and publication
 
@@ -657,7 +657,7 @@ In the 64 MiB test ELF, GDB breakpoints at the first instructions of `context_sw
 
 Call [thread_create()](../include/kernel/thread.h) with IF=0 outside IRQ handlers. It returns a kernel-owned `THREAD_READY` descriptor without switching. Keep the argument alive while the worker uses it. A null argument is valid. Do not call `thread_free()` on a published descriptor.
 
-The [implementation](../src/kernel/thread.c) rejects calls before initialization, null entry points and exhausted IDs. The private `thread_make_ready()` prepares the frame and inserts the descriptor. Failure returns `NULL` and releases any private allocations. Only successful insertion advances `next_thread_id`. After `UINT32_MAX` the counter wraps to zero and further creation fails.
+The [implementation](../src/kernel/thread.c) rejects calls before initialization, null entry points and exhausted IDs. The private `thread_make_ready()` prepares the frame and inserts the descriptor. Failure returns `NULL` and releases any private allocations. Only successful insertion advances `next_thread_id`. The last available ID is `UINT32_MAX - 1`. Idle reserves `UINT32_MAX`.
 
 Run `make build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. At 32, 64 and 128 MiB the [tests](../src/kernel/tests/thread_test.c) verified both allocation failures, heap recovery, list order, IDs 1 and 2 and no automatic switch. At step 14.2.2.5 only the first worker ran, completing two round trips. The second remained ready with a null argument. Both retained their resources. Separate GDB checks at 64 MiB covered pre-initialization rejection, ID exhaustion and simulated failures of frame preparation and insertion. Both injected failures preserved the list endpoints, the free block and the next ID.
 
@@ -679,11 +679,11 @@ All nine series printed PASS in QEMU at 32, 64 and 128 MiB. Shell, list, heap (1
 
 Selection and yield from the [roadmap](roadmap.md) live in [thread.c](../src/kernel/thread.c), alongside the private list and current pointer. Boot participates like any other thread.
 
-Call `void thread_yield(void)` from a running thread after initialization, outside interrupt handlers, with IF=DF=0. The caller must be able to resume later. The design assumes one CPU, Ring 0 and a shared address space. The list stays stable during selection, contains the caller exactly once and ends at `tail->next == NULL`. Only the caller is `THREAD_RUNNING`.
+Call `void thread_yield(void)` from a running thread after initialization, outside interrupt handlers, with DF=0. The caller must be able to resume later. The design assumes one CPU, Ring 0 and a shared address space. The list stays stable during selection, contains the caller exactly once and ends at `tail->next == NULL`. Only the caller is `THREAD_RUNNING`.
 
 #### Selection
 
-The private `static struct thread *scheduler_pick_next(void)` reads the list without changing links, states or saved contexts. Use the current descriptor as the stopping point.
+The private `scheduler_pick_next(head, current, idle)` reads the list without changing links, states or saved contexts. The following covers an ordinary running thread. See step 14.2.5.3 for Idle.
 
 1. Start at the current descriptor. Advance to its successor, wrapping to the head when the successor is null.
 2. If back at the current descriptor, return `NULL`. Otherwise return the candidate if its state is `THREAD_READY`.
@@ -695,7 +695,7 @@ For n threads, at most n advances and n − 1 candidate checks are needed. Each 
 
 With no candidate, yield returns immediately with the same current pointer, states and saved contexts. Otherwise call `thread_switch_to(next)` once. Keep the caller running throughout selection. The existing switch helper marks it ready, marks the target running and updates the current pointer before [context_switch()](../src/arch/i386/cpu/context.asm) saves the old ESP and restores the target registers and stack. RET enters the trampoline or resumes a suspended call. The original yield returns only when its caller runs again.
 
-Every ready candidate must have a valid saved frame. A rejected handoff indicates an invariant violation. Report a fatal error and halt to expose the fault. Yield cannot implement blocking or termination because the current switch helper always makes the outgoing thread ready.
+Every ready candidate must have a valid saved frame. A rejected handoff indicates an invariant violation. Report a fatal error and halt to expose the fault. Yield cannot implement blocking or termination because the yield path always makes the outgoing thread ready.
 
 #### Expected cases and verification
 
@@ -725,7 +725,7 @@ At 32, 64 and 128 MiB, QEMU displayed `[thread] Round Robin selection: PASS` and
 
 ### 14.2.3.3. Voluntary handoff
 
-[thread_yield()](../include/kernel/thread.h) and the selector are linked in every build. Only the test wrapper requires `THREAD_TESTS=1`. The normal shell still runs on Boot. Call yield only after thread initialization, outside IRQ handlers with IF=DF=0. The [implementation](../src/kernel/thread.c) returns immediately when no peer is ready. Otherwise it calls `thread_switch_to(next)` and returns when the caller resumes. A rejected switch prints `FATAL: Scheduler switch failed` and halts. The switch helper rejects a null saved ESP but cannot validate arbitrary non-null frame addresses.
+[thread_yield()](../include/kernel/thread.h) and the selector are linked in every build. Only the test wrapper requires `THREAD_TESTS=1`. The normal shell still runs on Boot. Call yield only after thread initialization, outside IRQ handlers with DF=0. The [implementation](../src/kernel/thread.c) returns immediately when no peer is ready. Otherwise it calls `thread_switch_to(next)` and returns when the caller resumes. A rejected switch prints `FATAL: Invalid scheduler transition` and halts. The switch helper rejects a null saved ESP but cannot validate arbitrary non-null frame addresses.
 
 Run `make -B build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. At 32, 64 and 128 MiB the [tests](../src/kernel/tests/thread_test.c) reported `[scheduler] Single thread yield: PASS`, two Boot → A → B → C → Boot cycles and `[scheduler] Round Robin: PASS`. They checked order, local values, states, heap statistics and PMM counts. The long series at this step used manual switching.
 
@@ -753,4 +753,112 @@ Bits 0, 1 and 2 block A, B and C. Boot repeats the eight masks 12500 times. Each
 
 The [test-only NASM probe](../src/arch/i386/cpu/context_test.asm) follows the [i386 cdecl contract](../include/kernel/tests/thread_test.h). It saves four registers and reserves 12 bytes for scratch storage and alignment. Before calling `thread_yield()` it checks 16-byte alignment and loads EBP, EBX, ESI and EDI with a per-thread seed and the next three values. On return it checks ESP against its saved value and verifies all markers. IF and DF must be clear on both sides. An ESP mismatch goes directly to the halt fallback. Other failures return false. One extra cycle outside the counts lets all suspended probes finish before the manual tests.
 
-All series passed at 32, 64 and 128 MiB with intact local arrays, stack canaries, saved frame bounds, list order and states. Heap statistics and PMM counts were unchanged at series boundaries. At 64 MiB both test and normal builds also booted through GRUB ISO. GDB sampled registers on both sides of the call. In a separate VM, overwriting EBX on Boot resumption triggered the expected failure. The test suite ends with `[thread] PASS` on success. IRQ preemption remains outside these tests.
+All series passed at 32, 64 and 128 MiB with intact local arrays, stack canaries, saved frame bounds, list order and states. Heap statistics and PMM counts were unchanged at series boundaries. At 64 MiB both test and normal builds also booted through GRUB ISO. GDB sampled registers on both sides of the call. In a separate VM, overwriting EBX on Boot resumption triggered the expected failure. The test suite ends with `[thread] PASS` on success. These cooperative series precede the IRQ tests.
+
+### 14.2.4.1. IRQ0 and preemption study
+
+The [specification](specs/preemption.md) records GDB measurements, compares alternatives and lists critical sections. The normal build at 64 MiB confirmed the 52-byte IRQ0 frame, C call alignment, tick increment and clearing of the IRQ0 in-service bit before IRET.
+
+### 14.2.4.2. Approved C + B design
+
+Under the [specification](specs/preemption.md), the timer will request scheduling and a safe IRQ exit may switch after EOI. A single `saved_esp` points to a common 20-byte prefix. After RET a new thread enters the trampoline, a voluntary caller restores its own IF and a preempted thread unwinds through IRET. GDB verified the first two paths with IF=0 and an independent IRQ0 return without switching. This step covered design only.
+
+### 14.2.4.3. Critical section design
+
+The [subsystem audit](specs/preemption.md) proposes short IRQ-masked sections for data shared with handlers and nested preemption exclusion for longer thread-only operations. Check pending requests at safe outer IRQ exit after EOI or before restoring an enabled IF on final release. GDB verified the existing IF helpers.
+
+### 14.2.4.4. Switching on IRQ exit
+
+On one CPU, `scheduler_irq_enter()` tracks entry. After device handling and any required EOI, `scheduler_irq_exit()` decrements the depth. Only the outer exit with saved IF=1 may service a `scheduler_request()`. Requests coalesce. Selection consumes the request even without a ready peer. IF stays clear across the handoff. On resumption C returns to assembly, POPAD restores registers and IRET loads EIP, CS and EFLAGS. No second EOI occurs.
+
+`preempt_disable()` and `preempt_enable()` prevent switching while allowing IRQ delivery. `thread_irq_save()` and `thread_irq_restore()` also mask IRQs. Restore IF copies in reverse order. The final exit with saved IF set checks for requests before restoring IF. `thread_yield()` preserves the caller's IF. Yielding inside a guard or IRQ is fatal.
+
+Only `make -B THREAD_TESTS=1` activates the mechanism via `scheduler_enable()` and temporarily replaces the IRQ0 handler. In QEMU with 64 MiB GDB counted 6 calls to `pic_send_eoi()` for 6 IRQ0 deliveries. Tests cover no candidate, new thread startup, IRET and yield resumption, nested guards, seven registers, ESP, IF and DF. Expect `[scheduler] IRQ return and deferred requests: PASS` before the PIT tests. The normal build has no time slices. General activation requires protecting subsystems identified in the [audit](specs/preemption.md).
+
+### 14.2.4.5. PIT time slice
+
+One CPU needs one `ticks_left` counter. On scheduler activation, before a stack change and when no peer is ready, `start_quantum()` clears the request and loads `SCHEDULER_QUANTUM_TICKS` (5). This is about 50 ms at 100 Hz. Only delivered IRQ0 events count, so masking IRQs can extend actual execution time. With scheduling disabled only the system tick count advances.
+
+On the fifth tick `scheduler_tick()` calls `scheduler_request()`. The decision follows EOI. During a guard the counter stays at zero until a safe exit. A voluntary handoff gives the next thread a full slice.
+
+In `make -B THREAD_TESTS=1`, `single_tick_irq()` masks IRQ0 before calling the normal `timer_handler()` to check each tick separately. QEMU with 64 MiB verified 22 ticks (5 without a peer, 5 with a ready peer, 7 under protection, 5 after release). Expect `[scheduler] PIT quantum and deferred expiry: PASS` and `[thread] PASS`. The worker returns control via `thread_yield()`. In the normal shell after 10 ticks GDB showed `scheduler_enabled=0` and `ticks_left=0`.
+
+### 14.2.4.6. Preemption without voluntary handoff
+
+At the end of `make -B THREAD_TESTS=1`, Boot leaves four earlier workers blocked and creates A, B and C. Each executes [thread_test_spin](../src/arch/i386/cpu/context_test.asm) without calling functions or changing IF. The loop checks seven registers against private stack data and increments a per-worker counter. A mismatch leaves the counter at zero.
+
+[observe_tick](../src/kernel/tests/thread_test.c) calls the normal `timer_handler()` and records the running thread before EOI. IRQ0 stays unmasked until tick 60. Boot verifies ownership of every tick, progress in every round, stack canaries, saved ESP bounds and its local marker. Over three rounds each participant receives three five-tick slices. Iteration counts depend on emulation speed.
+
+QEMU with 32, 64 and 128 MiB reported `[scheduler] Boot A B C x 3, 60 ticks without yield: PASS` and `[thread] PASS`. GDB counted 88 calls to `pic_send_eoi()` across the suite. The first 6 IRQ0 deliveries used a test handler without timekeeping, while the next 22 and 60 produced 82 system ticks. Use an external timeout to detect a stall if preemption stops. The normal shell still runs without preemption.
+
+In a separate 64 MiB VM, clearing EAX with GDB at the first entry to `thread_test_spin.loop` triggered the expected counter progress failure.
+
+### 14.2.4.7. Stress and regression tests
+
+In the current `make -B THREAD_TESTS=1` build, the [thread test](../src/kernel/tests/thread_test.c) extends the previous 3 rounds to 1000. First Boot holds two levels of preemption exclusion for 7 ticks, repeated 16 times. The slice expires on tick five. The worker stays suspended until the outer release, then runs exactly once and yields to Boot.
+
+In the main series Boot, A, B and C run 4000 five-tick slices without yielding. On every IRQ0, `observe_tick()` compares the running thread with the expected owner and records the first mismatch in `first_bad_tick`. At the end of each worker slice its counter must have changed and be nonzero. The `last_progress` and `completed` arrays scale only with worker count. Boot then checks stacks and compares heap and PMM statistics with a snapshot taken after thread creation. All seven allocated stacks remain owned by their threads.
+
+In QEMU with 32, 64 and 128 MiB and `-icount shift=9,sleep=off`, all three workers recorded 1000 active slices each, `first_bad_tick=0` and memory statistics stayed unchanged. The 20,000 ticks represent about 200 seconds of virtual time. At entry to `cpu_halt`, GDB showed 20,134 system ticks (22 + 16 × 7 + 20,000) and 20,140 calls to `pic_send_eoi()` including the initial 6 IRQ0 deliveries without timekeeping. For independent verification use `-trace enable=pic_ioport_write,file=build/pic.trace` and count writes of 0x20 to the master PIC command port after its last initialization with 0x11.
+
+Expect `[scheduler] Boot A B C x 1000, 20000 ticks without yield: PASS` and `[thread] PASS`. At 64 MiB the normal shell reached `Houston>`, the thread list passed, the heap passed 13/13 and VMM passed 8/8. Both memory suites reported zero leaked frames. Preemption remains enabled only in tests.
+
+
+### 14.2.5.1. Idle thread proposal
+
+In the current kernel Boot keeps the CPU when no peer is ready. Shell waits for input on the Boot stack. The [Idle design](specs/idle.md) proposes a private stack and selecting Idle only when ordinary work cannot continue. Blocking and wakeup remain unimplemented.
+
+### 14.2.5.2. Initial Idle context
+
+[thread_init()](../src/kernel/thread.c) prepares a temporary THREAD_NEW descriptor using an 8192-byte static stack aligned to 16 bytes. After successful frame setup and Boot registration it copies the descriptor into idle_thread in state THREAD_READY. Only Boot is in the ordinary list. Repeated initialization fails. Direct switching to Idle is rejected. Until waiting is implemented, idle_loop calls the emergency thread_fallback.
+
+In the normal ELF with 64 MiB GDB showed base 0x0010a020, top 0x0010c020 and saved_esp 0x0010c008. The first four words are zero, followed by idle_loop (0x00101472) and thread_fallback (0x00101085). Addresses depend on the build. In separate VMs GDB confirmed rejection at UINT32_MAX before thread_alloc() and no publication of either thread with a null entry address.
+
+Run `make -B THREAD_TESTS=1` and `qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf`. The thread_test_idle_context() helper checks the descriptor and six frame words before and after a repeated thread_init(), then after 1000 rounds. Results were `[thread] Idle context intact: PASS` and `[thread] PASS`. The heap still starts with 65528 free bytes. The idle_loop breakpoint was never hit.
+
+
+### 14.2.5.3. Selection without switching to Idle
+
+The [scheduler](../src/kernel/thread.c) takes the list head, current thread and separate Idle descriptor. For an ordinary thread it scans from the successor to the end, then from the head up to current. From Idle one pass from the head to NULL suffices. With no eligible THREAD_READY peer, only an ordinary THREAD_BLOCKED caller gets Idle as the target. Otherwise NULL means keep running. Time is O(n) and extra space is O(1). The [selection contract](specs/idle.md) requires no assembly changes.
+
+The [test](../src/kernel/tests/thread_test.c) invokes the same algorithm through thread_test_select() on local descriptors. It covers an empty list, 8 readiness masks for A, B and C from Idle and 4 cases for B. Blocked B selects C, then A after wrapping, then Idle when no peers are ready. Running B with no ready peer gets NULL. The real Boot stays current. Direct entry to idle_loop remains prohibited.
+
+In the `make -B THREAD_TESTS=1` build at 32, 64 and 128 MiB GDB counted 13 test wrapper calls per run. The idle_loop breakpoint never fired. All 1000 rounds (20,000 ticks) preserved order and the Idle frame. At 64 MiB the early VGA screen showed `[scheduler] Idle selection: PASS`. The normal shell reached `Houston>`.
+
+
+### 14.2.5.4. Blocking handoff between ordinary threads
+
+The [internal helper](../src/kernel/thread.c) `switch_to(next, outgoing)` accepts only THREAD_READY or THREAD_BLOCKED. Before clearing the request and refreshing the quantum it checks for inactive IRQ handling and guards, a THREAD_RUNNING source and a different ready destination with non-null saved_esp. Idle cannot block or be selected as a destination. The thread_switch_to() contract is unchanged. The caller remains responsible for list membership and validity of a non-null frame.
+
+The [test](../src/kernel/tests/thread_test.c) checks four rejections — no peer, missing saved ESP, active preemption guard or IRQ guard via thread_irq_save(). Boot then calls [thread_test_block(false)](../include/kernel/tests/thread_test.h) with IF=1. On its own stack the peer verifies that yield skips blocked Boot and a direct switch rejects it. After explicitly setting Boot to READY, the peer yields back into the suspended call. It restores IF from a local copy. IRQ0 is masked at the PIC during this test. Wait queues and wakeup from IRQ remain future work.
+
+With `make -B THREAD_TESTS=1` at 32, 64 and 128 MiB the results were `[scheduler] Blocking handoff and wakeup: PASS` and `[thread] PASS`. At 64 MiB GDB showed Boot in THREAD_BLOCKED and THREAD_RUNNING respectively at the two entries to context_switch(), with IF=0 both times. The Idle frame survived 1000 rounds.
+
+
+### 14.2.5.5. Idle loop and IRQ0 wakeup
+
+In the test build thread_test_block(true) permits handoff to Idle with scheduling enabled and no ready peers. The test installs a handler and unmasks IRQ0 first. Without a wake source the wait can last indefinitely. The normal Shell waits on its own stack.
+
+In idle_loop() the CPU executes CLI via cpu_interrupts_disable(). The loop transfers control to a ready thread if available. Otherwise cpu_enable_and_halt() executes adjacent STI and HLT. With IF initially clear the CPU defers maskable IRQs through HLT. On return the loop scans again. PIT counts ticks without consuming an Idle quantum.
+
+In QEMU with 64 MiB and THREAD_TESTS=1 GDB showed ESP = idle_stack + 8188 on first entry and IF=0 before STI. On both passes wake_boot() marks Boot READY on the sixth tick and calls scheduler_request(). After EOI the scheduler returns control to Boot. On the second entry Idle completes the suspended IRQ return via IRET. The test checks the Boot stack marker, IF=0 and tick count. Results were [scheduler] Idle wait and IRQ0 wakeup: PASS and [thread] PASS.
+
+### 14.2.5.6. Pending IRQ0 before STI
+
+In THREAD_TESTS=1 a first-IRQ0 wakeup now precedes the two six-tick passes. After an empty scan with IF=0, thread_test_before_halt() selects the master PIC IRR with OCW3 (0x0A) and waits for bit 0. The request may already predate the scan. A stopped PIT requires an external timeout.
+
+In QEMU with 64 MiB and -icount shift=8,sleep=off, GDB monitor info pic showed irr=01 imr=fe isr=00 before STI. On entry to pic_stub_0 Idle ESP dropped from 0x10effc to 0x10eff0. The CPU saved EFLAGS with IF=1, CS=8 and EIP=0x101047 (RET after HLT). The handler had IF=0. Before CALL thread_test_block and immediately after return Boot had ESP=0x159780 and IF=0. Addresses apply to this build. The marker 0xabcdef01 survived and one tick was handled. Both runs reported `[scheduler] Pending IRQ0 before STI: PASS` and `[thread] PASS`.
+
+### 14.2.5.7. Leaving Idle with two ready workers
+
+With THREAD_TESTS=1, wake_pair() marks two preemption test workers READY on the first IRQ0 and calls scheduler_request(). The first pass writes A then B, the second B then A. Selection from Idle starts at the list head. A precedes B. On B's last tick the handler masks IRQ0 and marks Boot READY. Quantum expiry has already requested scheduling. Worker C stays blocked.
+
+Run `make -B THREAD_TESTS=1` and `qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf`. At wake_pair() entry GDB showed Idle (tick 0), A (ID 5, ticks 1–5), B (ID 6, ticks 6–10) on both passes. Before calling thread_test_block(true) and after returning, Boot (ID 0) had ESP=0x159770 in this build and IF=0. Checks covered the Boot marker, saved ESP bounds and stack markers for A and B, progress of the register-checking ASM loops and an unchanged C counter. With and without GDB the results were `[scheduler] Idle to A B Boot in both wake orders: PASS` and `[thread] PASS`.
+
+### 14.2.5.8. Idle stress test
+
+With THREAD_TESTS=1 Boot blocks 1000 times. On the first IRQ0 Idle returns via IRET and waits again. On the second, wake_boot() marks Boot READY. After EOI the scheduler switches stacks. Idle completes its suspended IRQ return on its next entry.
+
+The test-only NASM function thread_test_idle_round(seed) calls thread_test_block(true) using i386 cdecl. The CHECK_SWITCH macro shared with thread_test_yield checks alignment before CALL, ESP, EBX, ESI, EDI, EBP and clear IF and DF. C checks thread states, two ticks per round, the Boot marker, the bottom marker on the Idle stack and saved ESP bounds. Heap statistics and free and used PMM frame counts matched before and after the test.
+
+After `make -B THREAD_TESTS=1` run `qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf` with an external timeout. At 32, 64 and 128 MiB the results were `[scheduler] Idle x 1000, 2000 ticks, context and memory: PASS` and `[thread] PASS`. The normal GRUB build in QEMU at 64 MiB handled help, ticks twice (376 and 461) and mem (65528 free heap payload bytes). The Houston> prompt returned. Tick readings depend on input timing. Boot blocking remains test-only.

@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Step 14.1.8.2 completed the [context switch stress test](architecture.md#thread-context). The thread list in section 14.2 comes next.
+Stage 14.2.5 [Idle](specs/idle.md) is complete. Next, design thread termination.
 
 ---
 
@@ -629,8 +629,23 @@ Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statisti
   - [x] 14.2.3.3. Implement thread_yield().
   - [x] 14.2.3.4. Verify that blocked threads are skipped.
   - [x] 14.2.3.5. Run integration and stress tests.
-- [ ] Integrate the scheduler with the PIT or a safe switching mechanism.
-- [ ] Implement an idle thread.
+- [x] 14.2.4. Integrate the scheduler with the PIT or a safe switching mechanism.
+  - [x] 14.2.4.1. Study [IRQ0 and preemption options](specs/preemption.md).
+  - [x] 14.2.4.2. Design saved context layout and return paths.
+  - [x] 14.2.4.3. Design critical section protection.
+  - [x] 14.2.4.4. Implement the agreed IRQ exit switching mechanism.
+  - [x] 14.2.4.5. Integrate the scheduler with PIT time slices.
+  - [x] 14.2.4.6. Verify preemption without thread_yield().
+  - [x] 14.2.4.7. Run stress and regression tests.
+- [x] 14.2.5. Implement the idle thread.
+  - [x] 14.2.5.1. Prepare the [Idle design and test plan](specs/idle.md).
+  - [x] 14.2.5.2. Prepare the Idle descriptor, stack and initial context without switching.
+  - [x] 14.2.5.3. Verify Idle and ordinary thread selection without switching stacks.
+  - [x] 14.2.5.4. Verify blocking handoff between ordinary threads and resumption after wakeup.
+  - [x] 14.2.5.5. Implement the Idle loop and verify IRQ0 wakeup.
+  - [x] 14.2.5.6. Verify a pending IRQ0 before STI.
+  - [x] 14.2.5.7. Verify selection order when leaving Idle with two ready workers.
+  - [x] 14.2.5.8. Verify 1000 Idle rounds at 32, 64 and 128 MiB and normal Shell boot.
 - [ ] Implement thread termination.
 - [ ] Release resources when a task finishes.
 - [ ] Avoid complex priorities and SMP.

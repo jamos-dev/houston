@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#define EFLAGS_IF (1u << 9)
+
 /* Halt the CPU indefinitely */
 void cpu_halt(void);
 

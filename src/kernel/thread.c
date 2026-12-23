@@ -43,16 +43,41 @@ void thread_free(struct thread *thread)
 
 /* The boot stack belongs to the kernel image, never to the heap. */
 static struct thread boot_thread = { .state = THREAD_RUNNING };
+/* Idle has permanent storage and never joins the ordinary thread list. */
+static struct thread idle_thread;
+static uint8_t idle_stack[STACK_BYTES] __attribute__((aligned(STACK_ALIGNMENT)));
 static struct thread *current_thread;
 static struct thread_list threads;
-/* ID 0 belongs to boot and signals exhaustion after unsigned wraparound. */
+/* Single CPU. Access scheduler state with IF clear. */
+static bool scheduler_enabled;
+static bool need_reschedule;
+static uint32_t ticks_left;
+static uint32_t irq_depth;
+static uint32_t irq_guard_depth;
+static uint32_t preempt_count;
+/* Boot owns zero. Stop before assigning the reserved Idle ID. */
 static uint32_t next_thread_id = 1;
+
+static void idle_loop(void);
 
 bool thread_init(void)
 {
-    if (current_thread || !thread_list_append(&threads, &boot_thread)) {
+    if (current_thread) {
         return false;
     }
+
+    struct thread idle = {
+        .id = UINT32_MAX,
+        .state = THREAD_NEW,
+        .stack_base = idle_stack,
+        .stack_size = sizeof(idle_stack)
+    };
+    if (!thread_prepare_context(&idle, idle_loop, thread_fallback) ||
+        !thread_list_append(&threads, &boot_thread)) {
+        return false;
+    }
+    idle.state = THREAD_READY;
+    idle_thread = idle;
     current_thread = &boot_thread;
     return true;
 }
@@ -62,34 +87,61 @@ struct thread *thread_current(void)
     return current_thread;
 }
 
-/* The initialized list contains current_thread exactly once. */
-static struct thread *scheduler_pick_next(void)
+/* Ordinary current belongs to the list. Idle is always off-list.
+ * NULL means keep running. A blocking caller is still linked during selection. */
+static struct thread *scheduler_pick_next(struct thread *head,
+                                          struct thread *current,
+                                          struct thread *idle)
 {
-    struct thread *candidate = current_thread;
-    for (;;) {
-        candidate = candidate->next;
-        if (!candidate) {
-            candidate = threads.head;
-        }
-        if (candidate == current_thread) {
-            return NULL;
-        }
-        if (candidate->state == THREAD_READY) {
-            return candidate;
+    /* Search the suffix first. Idle starts directly at the head. */
+    if (current != idle) {
+        for (struct thread *t = current->next; t; t = t->next) {
+            if (t->state == THREAD_READY) {
+                return t;
+            }
         }
     }
+
+    /* Wrap once for an ordinary thread, or scan to NULL from Idle. */
+    for (struct thread *t = head; t && t != current; t = t->next) {
+        if (t->state == THREAD_READY) {
+            return t;
+        }
+    }
+    return current != idle && current->state == THREAD_BLOCKED ? idle : NULL;
 }
 
 #ifdef THREAD_TESTS
+bool thread_test_idle_context(void)
+{
+    const uint32_t *frame = idle_thread.saved_esp;
+    uintptr_t top = (uintptr_t)idle_stack + sizeof(idle_stack);
+    return idle_thread.id == UINT32_MAX && idle_thread.state == THREAD_READY &&
+           !idle_thread.next && !idle_thread.entry && !idle_thread.arg &&
+           idle_thread.stack_base == idle_stack && idle_thread.stack_size == 8192u &&
+           !(top % 16u) && (uintptr_t)frame == top - 24u &&
+           !frame[0] && !frame[1] && !frame[2] && !frame[3] &&
+           frame[4] == (uintptr_t)idle_loop && frame[5] == (uintptr_t)thread_fallback;
+}
+
 struct thread *thread_test_pick_next(void)
 {
-    return scheduler_pick_next();
+    return scheduler_pick_next(threads.head, current_thread, &idle_thread);
+}
+
+struct thread *thread_test_select(struct thread *head, struct thread *current,
+                                  struct thread *idle)
+{
+    return scheduler_pick_next(head, current, idle);
 }
 #endif
 
 static void thread_trampoline(void)
 {
     struct thread *thread = current_thread;
+    if (scheduler_enabled) {
+        cpu_interrupts_enable();
+    }
     thread->entry(thread->arg);
 
     /* Termination and stack reclamation are not implemented yet. */
@@ -110,7 +162,7 @@ static bool thread_make_ready(struct thread *thread)
 
 struct thread *thread_create(thread_entry_t entry, void *arg)
 {
-    if (!current_thread || !entry || next_thread_id == 0) {
+    if (!current_thread || !entry || next_thread_id == UINT32_MAX) {
         return NULL;
     }
 
@@ -131,31 +183,197 @@ struct thread *thread_create(thread_entry_t entry, void *arg)
     return thread;
 }
 
-bool thread_switch_to(struct thread *next)
+/* One CPU runs one thread. Reset before switching stacks, never on return. */
+static void start_quantum(void)
+{
+    need_reschedule = false;
+    ticks_left = SCHEDULER_QUANTUM_TICKS;
+}
+
+/* IF=DF=0. Validate the entire handoff before committing either state.
+ * The suspended call returns only after another thread makes it runnable. */
+static bool switch_to(struct thread *next, enum thread_state outgoing)
 {
     struct thread *previous = current_thread;
-    if (!previous || !next || next == previous || next->state != THREAD_READY ||
-        !next->saved_esp) {
+    if (irq_depth || irq_guard_depth || preempt_count ||
+        !previous || previous->state != THREAD_RUNNING ||
+        (outgoing != THREAD_READY && outgoing != THREAD_BLOCKED) ||
+        (previous == &idle_thread && outgoing == THREAD_BLOCKED) ||
+        (next == &idle_thread && (outgoing != THREAD_BLOCKED || !scheduler_enabled)) ||
+        !next || next == previous ||
+        next->state != THREAD_READY || !next->saved_esp) {
         return false;
     }
 
-    previous->state = THREAD_READY;
+    start_quantum();
+    previous->state = outgoing;
     next->state = THREAD_RUNNING;
     current_thread = next;
     context_switch(&previous->saved_esp, next->saved_esp);
     return true;
 }
 
-void thread_yield(void)
+bool thread_switch_to(struct thread *next)
 {
-    struct thread *next = scheduler_pick_next();
-    if (!next) {
+    return switch_to(next, THREAD_READY);
+}
+
+#ifdef THREAD_TESTS
+/* Only the IRQ0 test arranges a wake source and permits Idle.
+ * Select while the caller is still RUNNING so failure needs no rollback. */
+bool thread_test_block(bool allow_idle)
+{
+    uint32_t flags = cpu_interrupts_save();
+    bool resumed = false;
+    if (current_thread && current_thread != &idle_thread &&
+        !irq_depth && !irq_guard_depth && !preempt_count) {
+        struct thread *next = scheduler_pick_next(threads.head, current_thread, &idle_thread);
+        if (!next && allow_idle) {
+            next = &idle_thread;
+        }
+        resumed = switch_to(next, THREAD_BLOCKED);
+    }
+    cpu_interrupts_restore(flags);
+    return resumed;
+}
+#endif
+
+static void scheduler_error(void)
+{
+    printk("FATAL: Invalid scheduler transition\n");
+    cpu_halt();
+}
+
+static void idle_loop(void)
+{
+    for (;;) {
+        /* Keep IF clear from the scan through the call to STI / HLT. */
+        cpu_interrupts_disable();
+        struct thread *next = scheduler_pick_next(threads.head, current_thread, &idle_thread);
+        if (!next) {
+#ifdef THREAD_TESTS
+            thread_test_before_halt();
+#endif
+            cpu_enable_and_halt();
+        } else if (!thread_switch_to(next)) {
+            scheduler_error();
+        }
+    }
+}
+
+void scheduler_enable(void)
+{
+    if (!current_thread || scheduler_enabled || irq_depth) {
+        scheduler_error();
+    }
+    start_quantum();
+    scheduler_enabled = true;
+}
+
+void scheduler_tick(void)
+{
+    /* Stay at zero while a guard delays the scheduling decision. */
+    if (!scheduler_enabled || current_thread == &idle_thread || !ticks_left) {
         return;
     }
-
-    /* A published READY thread must have a resumable context. */
-    if (!thread_switch_to(next)) {
-        printk("FATAL: Scheduler switch failed\n");
-        cpu_halt();
+    --ticks_left;
+    if (!ticks_left) {
+        scheduler_request();
     }
+}
+
+/* IF stays clear through selection and the handoff to another stack. */
+static void schedule(void)
+{
+    struct thread *next = scheduler_pick_next(threads.head, current_thread, &idle_thread);
+    if (!next) {
+        start_quantum();
+        return;
+    }
+    if (!thread_switch_to(next)) {
+        scheduler_error();
+    }
+}
+
+void thread_yield(void)
+{
+    uint32_t flags = cpu_interrupts_save();
+    if (!current_thread || irq_depth || irq_guard_depth || preempt_count) {
+        scheduler_error();
+    }
+    schedule();
+    cpu_interrupts_restore(flags);
+}
+
+void scheduler_request(void)
+{
+    need_reschedule = true;
+}
+
+static void reschedule_if_pending(uint32_t flags)
+{
+    if (need_reschedule && scheduler_enabled && current_thread &&
+        current_thread->state == THREAD_RUNNING && (flags & EFLAGS_IF) &&
+        !irq_depth && !irq_guard_depth && !preempt_count) {
+        schedule();
+    }
+}
+
+void scheduler_irq_enter(void)
+{
+    if (irq_depth == UINT32_MAX) {
+        scheduler_error();
+    }
+    ++irq_depth;
+}
+
+void scheduler_irq_exit(uint32_t flags)
+{
+    if (!irq_depth) {
+        scheduler_error();
+    }
+    --irq_depth;
+    reschedule_if_pending(flags);
+}
+
+static uint32_t guard_enter(uint32_t *depth)
+{
+    uint32_t flags = cpu_interrupts_save();
+    if (irq_depth || *depth == UINT32_MAX) {
+        scheduler_error();
+    }
+    ++*depth;
+    return flags;
+}
+
+static void guard_leave(uint32_t *depth, uint32_t flags)
+{
+    if (irq_depth || !*depth) {
+        scheduler_error();
+    }
+    --*depth;
+    reschedule_if_pending(flags);
+    cpu_interrupts_restore(flags);
+}
+
+void preempt_disable(void)
+{
+    uint32_t flags = guard_enter(&preempt_count);
+    cpu_interrupts_restore(flags);
+}
+
+void preempt_enable(void)
+{
+    uint32_t flags = cpu_interrupts_save();
+    guard_leave(&preempt_count, flags);
+}
+
+uint32_t thread_irq_save(void)
+{
+    return guard_enter(&irq_guard_depth);
+}
+
+void thread_irq_restore(uint32_t flags)
+{
+    guard_leave(&irq_guard_depth, flags);
 }

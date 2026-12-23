@@ -1,6 +1,7 @@
 /* Houston - PIC (8259A) initialization and management */
 
 #include <stdbool.h>
+#include "kernel/thread.h"
 #include "arch/i386/pic.h"
 #include "arch/i386/pit.h"
 #include "arch/i386/idt.h"
@@ -52,17 +53,17 @@ void pic_handler(struct interrupt_frame *frame) {
 
     uint32_t irq = vector - PIC_VECTOR_SHIFT;
 
-    if (pic_handle_spurious_irq(irq)) {
-        return;
+    scheduler_irq_enter();
+    if (!pic_handle_spurious_irq(irq)) {
+        if (irq_handlers[irq]) {
+            irq_handlers[irq]();
+        } else {
+            printk("Unhandled IRQ %d (vector %d)\n", irq, vector);
+        }
+        pic_send_eoi(irq);
     }
-
-    if (irq_handlers[irq]) {
-        irq_handlers[irq]();
-    } else {
-        printk("Unhandled IRQ %d (vector %d)\n", irq, vector);
-    }
-
-    pic_send_eoi(irq);
+    /* A resumed thread returns directly to the stub, without another EOI. */
+    scheduler_irq_exit(frame->eflags);
 }
 
 void pic_mask_all(void) {
