@@ -30,12 +30,28 @@ static bool same_heap(const heap_stats_t *before)
 
 /* All three suspended workers retain their arguments across series. */
 #define WORKERS 3u
+#define YIELD_ROUNDS 2u
 static struct thread *boot;
 static struct thread *workers[WORKERS];
 static uint32_t patterns[WORKERS] = { 0xaaaaaaaa, 0xbbbbbbbb, 0xcccccccc };
 static unsigned visits;
 static unsigned target;
 static unsigned totals[WORKERS];
+
+/* Boot changes only suspended workers. Bits 0, 1 and 2 represent A, B and C. */
+static const struct {
+    unsigned blocked;
+    const char *order;
+} cases[] = {
+    { 0, "ABC" }, { 2, "AC" }, { 1, "BC" }, { 4, "AB" },
+    { 3, "C" }, { 5, "B" }, { 6, "A" }, { 7, "" }, { 0, "ABC" }
+};
+static unsigned blocked;
+static bool record_visits;
+static unsigned runs[WORKERS];
+static char trace[WORKERS + 1];
+/* Keep full stack copies off the 16 KiB boot stack. */
+static uint8_t snapshots[WORKERS][8200];
 extern char _boot_stack_pointer;
 
 static bool valid_contexts(struct thread *running)
@@ -55,8 +71,11 @@ static bool valid_contexts(struct thread *running)
     for (unsigned i = 0; i < WORKERS; ++i) {
         struct thread *t = workers[i];
         struct thread *next = i + 1 < WORKERS ? workers[i + 1] : NULL;
-        if (t->id != i + 1 || t->next != next ||
-            t->state != (running == t ? THREAD_RUNNING : THREAD_READY) ||
+        enum thread_state expected = running == t ? THREAD_RUNNING : THREAD_READY;
+        if (blocked & (1u << i)) {
+            expected = THREAD_BLOCKED;
+        }
+        if (t->id != i + 1 || t->next != next || t->state != expected ||
             *(volatile uint32_t *)t->stack_base != patterns[i]) {
             return false;
         }
@@ -69,11 +88,41 @@ static bool valid_contexts(struct thread *running)
     return true;
 }
 
+/* Snapshot descriptors in list order, including the running thread. */
+static bool selection_matches(struct thread *expected)
+{
+    struct thread *running = thread_current();
+    struct thread saved[WORKERS + 1];
+    unsigned count = 0;
+    for (struct thread *t = boot; t; t = t->next) {
+        if (count == WORKERS + 1) {
+            return false;
+        }
+        saved[count++] = *t;
+    }
+
+    if (thread_test_pick_next() != expected || thread_test_pick_next() != expected ||
+        thread_current() != running) {
+        return false;
+    }
+    struct thread *t = boot;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!t || t->state != saved[i].state || t->saved_esp != saved[i].saved_esp ||
+            t->next != saved[i].next) {
+            return false;
+        }
+        t = t->next;
+    }
+    return !t;
+}
+
 static void test_worker(void *arg)
 {
     unsigned i = thread_current()->id - 1;
     CHECK(i < WORKERS && arg == (i == 1 ? NULL : &patterns[i]));
     struct thread *self = workers[i];
+    /* C is the tail, so its first candidate must be Boot. */
+    CHECK(selection_matches(i + 1 < WORKERS ? workers[i + 1] : boot));
     volatile uint32_t marker = patterns[i];
     volatile uint32_t data[8];
     volatile unsigned count = 0;
@@ -82,6 +131,34 @@ static void test_worker(void *arg)
     for (unsigned j = 0; j < 8; ++j) {
         data[j] = patterns[i] ^ j;
     }
+
+    /* Each worker yields without naming its successor. */
+    for (unsigned round = 0; round < YIELD_ROUNDS; ++round) {
+        CHECK(valid_contexts(self) && visits == round * WORKERS + i);
+        ++visits;
+        thread_yield();
+        CHECK(valid_contexts(self) && marker == patterns[i]);
+        for (unsigned j = 0; j < 8; ++j) {
+            CHECK(data[j] == (patterns[i] ^ j));
+        }
+    }
+
+    volatile unsigned local_runs = 0;
+    while (record_visits) {
+        CHECK(!(blocked & (1u << i)) && valid_contexts(self));
+        CHECK(visits < WORKERS && local_runs == runs[i]);
+        trace[visits++] = 'A' + i;
+        ++local_runs;
+        ++runs[i];
+        CHECK(thread_test_yield(patterns[i]));
+        CHECK(local_runs == runs[i] && marker == patterns[i]);
+        for (unsigned j = 0; j < 8; ++j) {
+            CHECK(data[j] == (patterns[i] ^ j));
+        }
+    }
+
+    /* Finish the last probe on every stack before the manual tests. */
+    thread_yield();
 
     for (;;) {
         CHECK(valid_contexts(self) && visits % WORKERS == i);
@@ -218,6 +295,11 @@ void thread_run_tests(void)
     CHECK(same_heap(&empty));
     boot = thread_current();
     CHECK(boot && !boot->id && boot->state == THREAD_RUNNING && !boot->saved_esp);
+    CHECK(selection_matches(NULL));
+    thread_yield();
+    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(!boot->saved_esp && !boot->next && same_heap(&empty));
+    printk("[scheduler] Single thread yield: PASS\n");
     CHECK(!thread_init() && !thread_switch_to(NULL) && !thread_switch_to(boot));
     CHECK(!thread_create(NULL, &visits) && same_heap(&empty));
     CHECK(!boot->next && thread_current() == boot);
@@ -248,11 +330,133 @@ void thread_run_tests(void)
         }
         *(volatile uint32_t *)t->stack_base = patterns[i];
         workers[i] = t;
+        CHECK(selection_matches(workers[0]));
     }
 
     uint32_t used = pmm_get_used_frames();
     uint32_t free_frames = pmm_get_free_frames();
+    /* Exercise selection in isolation. Restore all states before switching. */
+    workers[0]->state = THREAD_NEW;
+    CHECK(selection_matches(workers[1]));
+    workers[1]->state = THREAD_TERMINATED;
+    CHECK(selection_matches(workers[2]));
+    workers[2]->state = THREAD_BLOCKED;
+    CHECK(selection_matches(NULL));
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        workers[i]->state = THREAD_READY;
+    }
+    CHECK(selection_matches(workers[0]));
+    CHECK(same_heap(&before));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    printk("[thread] Round Robin selection: PASS\n");
+
     volatile uint32_t boot_marker = 0xabcdef01;
+    for (unsigned round = 0; round < YIELD_ROUNDS; ++round) {
+        thread_yield();
+        CHECK(boot_marker == 0xabcdef01 && valid_contexts(boot));
+        CHECK(visits == (round + 1) * WORKERS);
+        CHECK(same_heap(&before));
+        CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+        printk("[scheduler] Boot -> A -> B -> C -> Boot\n");
+    }
+    printk("[scheduler] Round Robin: PASS\n");
+
+    record_visits = true;
+    for (unsigned n = 0; n < sizeof(cases) / sizeof(cases[0]); ++n) {
+        uint32_t *saved[WORKERS];
+        unsigned previous[WORKERS];
+        uint32_t *boot_esp = boot->saved_esp;
+        blocked = cases[n].blocked;
+        for (unsigned i = 0; i < WORKERS; ++i) {
+            struct thread *t = workers[i];
+            previous[i] = runs[i];
+            t->state = (blocked & (1u << i)) ? THREAD_BLOCKED : THREAD_READY;
+            if (t->state == THREAD_BLOCKED) {
+                saved[i] = t->saved_esp;
+                CHECK(t->stack_size <= sizeof(snapshots[i]));
+                for (size_t j = 0; j < t->stack_size; ++j) {
+                    snapshots[i][j] = t->stack_base[j];
+                }
+            }
+        }
+
+        visits = 0;
+        CHECK(valid_contexts(boot));
+        thread_yield();
+        CHECK(valid_contexts(boot) && boot_marker == 0xabcdef01);
+        trace[visits] = '\0';
+        for (unsigned j = 0; j <= visits; ++j) {
+            CHECK(trace[j] == cases[n].order[j]);
+        }
+        if (!visits) {
+            CHECK(boot->saved_esp == boot_esp);
+        }
+        for (unsigned i = 0; i < WORKERS; ++i) {
+            struct thread *t = workers[i];
+            if (blocked & (1u << i)) {
+                CHECK(runs[i] == previous[i] && t->saved_esp == saved[i]);
+                for (size_t j = 0; j < t->stack_size; ++j) {
+                    CHECK(t->stack_base[j] == snapshots[i][j]);
+                }
+            } else {
+                CHECK(runs[i] == previous[i] + 1);
+            }
+        }
+        CHECK(same_heap(&before));
+        CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+        printk("[scheduler] Case %u: %s PASS\n", n + 1, visits ? trace : "Boot only");
+    }
+    /* Three workers plus Boot give four transfers per fully ready round.
+     * The final series runs all eight blocked masks in descending order. */
+    const unsigned rounds[] = { 25000, 250000, 100000 };
+    for (unsigned series = 0; series < 3; ++series) {
+        bool dynamic = series == 2;
+        unsigned start[WORKERS];
+        unsigned transfers_done = 0;
+        for (unsigned i = 0; i < WORKERS; ++i) {
+            start[i] = runs[i];
+        }
+        for (unsigned round = 0; round < rounds[series]; ++round) {
+            if (dynamic) {
+                blocked = 7 - (round % 8);
+                for (unsigned i = 0; i < WORKERS; ++i) {
+                    workers[i]->state = (blocked & (1u << i)) ? THREAD_BLOCKED : THREAD_READY;
+                }
+            }
+            visits = 0;
+            CHECK(thread_test_yield(boot_marker));
+            CHECK(boot_marker == 0xabcdef01 && valid_contexts(boot));
+
+            /* Compare actual arrivals with list order, independently of the picker. */
+            unsigned pos = 0;
+            for (unsigned i = 0; i < WORKERS; ++i) {
+                if (!(blocked & (1u << i))) {
+                    CHECK(pos < visits && trace[pos] == (char)('A' + i));
+                    ++pos;
+                }
+            }
+            CHECK(visits == pos);
+            if (visits) {
+                transfers_done += visits + 1;
+            }
+        }
+        unsigned per_worker = dynamic ? rounds[series] / 2 : rounds[series];
+        for (unsigned i = 0; i < WORKERS; ++i) {
+            CHECK(runs[i] - start[i] == per_worker);
+        }
+        /* Each eight-mask cycle has 12 worker visits and 7 returns to Boot. */
+        CHECK(transfers_done == (dynamic ? rounds[series] / 8 * 19 : rounds[series] * 4));
+        CHECK(same_heap(&before));
+        CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+        printk("[scheduler] %u transfers, %u visits per worker: PASS\n",
+               transfers_done, per_worker);
+    }
+    record_visits = false;
+    thread_yield();
+    CHECK(valid_contexts(boot) && same_heap(&before));
+    printk("[scheduler] Register probes: PASS\n");
+
+    /* Resume the same workers for the independent manual switching tests. */
     const unsigned transfers[] = { 7, 100000, 1000000 };
     unsigned expected = 0;
     for (unsigned series = 0; series < 3; ++series) {

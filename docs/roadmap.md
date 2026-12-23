@@ -623,7 +623,12 @@ Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statisti
   - [x] 14.2.2.4. Implement the trampoline and first entry.
   - [x] 14.2.2.5. Integrate thread_create().
   - [x] 14.2.2.6. Verify creation and manual switching in QEMU.
-- [ ] Implement round-robin scheduling.
+- [x] 14.2.3. Implement round-robin scheduling.
+  - [x] 14.2.3.1. Design cooperative Round Robin.
+  - [x] 14.2.3.2. Select the next ready thread.
+  - [x] 14.2.3.3. Implement thread_yield().
+  - [x] 14.2.3.4. Verify that blocked threads are skipped.
+  - [x] 14.2.3.5. Run integration and stress tests.
 - [ ] Integrate the scheduler with the PIT or a safe switching mechanism.
 - [ ] Implement an idle thread.
 - [ ] Implement thread termination.

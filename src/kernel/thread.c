@@ -4,6 +4,9 @@
 #include "arch/i386/context.h"
 #include "arch/i386/cpu.h"
 #include "kernel/memory/heap.h"
+#ifdef THREAD_TESTS
+#include "kernel/tests/thread_test.h"
+#endif
 
 #define STACK_BYTES 8192u
 #define STACK_ALIGNMENT 16u
@@ -58,6 +61,31 @@ struct thread *thread_current(void)
 {
     return current_thread;
 }
+
+/* The initialized list contains current_thread exactly once. */
+static struct thread *scheduler_pick_next(void)
+{
+    struct thread *candidate = current_thread;
+    for (;;) {
+        candidate = candidate->next;
+        if (!candidate) {
+            candidate = threads.head;
+        }
+        if (candidate == current_thread) {
+            return NULL;
+        }
+        if (candidate->state == THREAD_READY) {
+            return candidate;
+        }
+    }
+}
+
+#ifdef THREAD_TESTS
+struct thread *thread_test_pick_next(void)
+{
+    return scheduler_pick_next();
+}
+#endif
 
 static void thread_trampoline(void)
 {
@@ -116,4 +144,18 @@ bool thread_switch_to(struct thread *next)
     current_thread = next;
     context_switch(&previous->saved_esp, next->saved_esp);
     return true;
+}
+
+void thread_yield(void)
+{
+    struct thread *next = scheduler_pick_next();
+    if (!next) {
+        return;
+    }
+
+    /* A published READY thread must have a resumable context. */
+    if (!thread_switch_to(next)) {
+        printk("FATAL: Scheduler switch failed\n");
+        cpu_halt();
+    }
 }

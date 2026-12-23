@@ -63,6 +63,7 @@ endif
 
 ifeq ($(THREAD_TESTS),1)
 CFLAGS += -DTHREAD_TESTS
+ASM_SRCS += $(ARCH_DIR)/cpu/context_test.asm
 C_SRCS += $(KERNEL_DIR)/tests/thread_test.c
 OBJ_DIR := build/thread-tests/obj
 KERNEL_ELF := build/thread-tests/houston.elf

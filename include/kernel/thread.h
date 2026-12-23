@@ -40,6 +40,11 @@ struct thread *thread_create(thread_entry_t entry, void *arg);
 /* Switch to a published READY thread. Returns true only on resumption. */
 bool thread_switch_to(struct thread *next);
 
+/* Yield to the next READY peer, or return immediately if none exists.
+ * Call after thread_init() from a running thread, outside IRQs with IF=DF=0.
+ */
+void thread_yield(void);
+
 /* Internal allocation helpers. Call with IRQs disabled outside IRQ handlers.
  * Allocation returns a detached THREAD_NEW descriptor or NULL.
  * Free only unpublished, never-started threads from thread_alloc(), or NULL.

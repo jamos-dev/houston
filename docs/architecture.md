@@ -535,12 +535,12 @@ Test 13 checks all statistics fields, `NULL`, alignment, fragmentation, coalesci
 
 ## 11. Current limitations
 
-The kernel has no scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
+The kernel has no preemptive scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
 
 <a id="thread-context"></a>
-## 12. Kernel threads (14.1–14.2.2.6)
+## 12. Kernel threads (14.1–14.2.3.5)
 
-[thread.h](../include/kernel/thread.h) defines the types. The switch routine is linked. Manual launch works in tests. The kernel supports thread_create() and has no scheduler yet. The design assumes one CPU, Ring 0 and a shared address space with a common CR3.
+[thread.h](../include/kernel/thread.h) defines the types. The switch routine is linked. Manual launch works in tests. The kernel supports thread_create() and cooperative Round Robin. The design assumes one CPU, Ring 0 and a shared address space with a common CR3.
 
 ### Context and first entry
 
@@ -663,7 +663,7 @@ Run `make build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests
 
 ### 14.2.2.6. Three-worker switching tests
 
-Build with `make -B build THREAD_TESTS=1` and run `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. The [test](../src/kernel/tests/thread_test.c) creates A, B and C once. B receives a null argument. Boot enters A, the workers repeat A → B → C and the final C returns to Boot. Each series counts both boundary transfers. The test chooses each destination explicitly with IF=0. No scheduler is involved.
+Build with `make -B build THREAD_TESTS=1` and run `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. The [test](../src/kernel/tests/thread_test.c) creates A, B and C once. B receives a null argument. Boot enters A, the workers repeat A → B → C and the final C returns to Boot. Each series counts both boundary transfers. The test chooses each destination explicitly with IF=0. These manual series bypass the scheduler.
 
 | Transfers | Visits per worker |
 |---:|---:|
@@ -674,3 +674,83 @@ Build with `make -B build THREAD_TESTS=1` and run `qemu-system-i386 -kernel buil
 Each worker visit checks order, the current descriptor, states, list links, suspended frame bounds, low stack canaries and local data. Checks include disjoint stack ranges before switching and unchanged heap statistics and PMM counts after each series. The three suspended workers retain their allocations. Canaries only detect writes that change the checked words.
 
 All nine series printed PASS in QEMU at 32, 64 and 128 MiB. Shell, list, heap (13/13) and VMM (8/8) checks passed at each size. Both the thread suite and normal shell passed via GRUB ISO at 64 MiB. In the 64 MiB test ELF, GDB at `test_worker` showed ESP values 0xC0001FFC, 0xC000403C and 0xC000606C. At `cpu_halt` each counter was 366668, Boot was running and the three ready workers had saved ESP values 0xC0001F5C, 0xC0003F9C and 0xC0005FCC. Addresses depend on the build.
+
+### 14.2.3.1. Cooperative Round Robin design
+
+Selection and yield from the [roadmap](roadmap.md) live in [thread.c](../src/kernel/thread.c), alongside the private list and current pointer. Boot participates like any other thread.
+
+Call `void thread_yield(void)` from a running thread after initialization, outside interrupt handlers, with IF=DF=0. The caller must be able to resume later. The design assumes one CPU, Ring 0 and a shared address space. The list stays stable during selection, contains the caller exactly once and ends at `tail->next == NULL`. Only the caller is `THREAD_RUNNING`.
+
+#### Selection
+
+The private `static struct thread *scheduler_pick_next(void)` reads the list without changing links, states or saved contexts. Use the current descriptor as the stopping point.
+
+1. Start at the current descriptor. Advance to its successor, wrapping to the head when the successor is null.
+2. If back at the current descriptor, return `NULL`. Otherwise return the candidate if its state is `THREAD_READY`.
+3. Skip `THREAD_BLOCKED`, `THREAD_TERMINATED` and `THREAD_NEW` by repeating the advance and check. New descriptors normally remain private.
+
+For n threads, at most n advances and n − 1 candidate checks are needed. Each other descriptor is visited at most once before returning to the caller. Time is O(n) and extra space is O(1). No allocation, list rotation or separate cursor is needed.
+
+#### Handoff
+
+With no candidate, yield returns immediately with the same current pointer, states and saved contexts. Otherwise call `thread_switch_to(next)` once. Keep the caller running throughout selection. The existing switch helper marks it ready, marks the target running and updates the current pointer before [context_switch()](../src/arch/i386/cpu/context.asm) saves the old ESP and restores the target registers and stack. RET enters the trampoline or resumes a suspended call. The original yield returns only when its caller runs again.
+
+Every ready candidate must have a valid saved frame. A rejected handoff indicates an invariant violation. Report a fatal error and halt to expose the fault. Yield cannot implement blocking or termination because the current switch helper always makes the outgoing thread ready.
+
+#### Expected cases and verification
+
+Use list order Boot → A → B → C unless shortened. Other threads are ready unless stated otherwise.
+
+| Case | Expected result |
+|---|---|
+| Boot alone or all peers blocked | Boot continues without a switch |
+| Boot and A only | Boot → A → Boot |
+| All participate | Boot → A → B → C → Boot |
+| A running, B blocked | C |
+| Boot running, A and B blocked | C |
+| B running, C terminated, Boot blocked | A |
+| C running, Boot and A blocked, B terminated | C continues without a switch |
+
+A separate Python model checked 7737 cases for 1–6 descriptors, varying the current position and the four possible peer states. The result always matched the ready peer with the smallest positive cyclic distance, or no peer. Step 14.2.3.2 checks selection in the kernel. Step 14.2.3.4 covers blocked peers.
+
+With a stable ready set and regular yields, each participant gets a turn per cycle. CPU time depends on how long each runs. A thread that never yields can stall all peers. PIT preemption, idle handling, priorities and SMP remain outside this step.
+
+### 14.2.3.2. Ready thread selection
+
+The private [scheduler_pick_next()](../src/kernel/thread.c) and its [test wrapper](../include/kernel/tests/thread_test.h) were both restricted to `THREAD_TESTS=1` in step 14.2.3.2. After initialization, advance from the current thread, wrap from the tail to the head and stop on reaching the current thread again. Return the first `THREAD_READY` peer or `NULL`. The selector never switches stacks or calls ASM.
+
+Run `make -B build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. The [tests](../src/kernel/tests/thread_test.c) repeat each selection twice. Boot checks an empty choice, growing lists and temporarily unavailable workers. The test restores all states before manual switching. On first entry A selects B, B selects C and C selects Boot. The manual stress test still chooses its own targets.
+
+At 32, 64 and 128 MiB, QEMU displayed `[thread] Round Robin selection: PASS` and the final `[thread] PASS`. Heap and PMM counters stayed unchanged across selection. At 64 MiB a separate GDB check compared memory before and after 22 calls to `thread_test_pick_next()`. Both list endpoints, all descriptors, the current pointer and the full suspended stacks remained unchanged.
+
+### 14.2.3.3. Voluntary handoff
+
+[thread_yield()](../include/kernel/thread.h) and the selector are linked in every build. Only the test wrapper requires `THREAD_TESTS=1`. The normal shell still runs on Boot. Call yield only after thread initialization, outside IRQ handlers with IF=DF=0. The [implementation](../src/kernel/thread.c) returns immediately when no peer is ready. Otherwise it calls `thread_switch_to(next)` and returns when the caller resumes. A rejected switch prints `FATAL: Scheduler switch failed` and halts. The switch helper rejects a null saved ESP but cannot validate arbitrary non-null frame addresses.
+
+Run `make -B build THREAD_TESTS=1` and `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. At 32, 64 and 128 MiB the [tests](../src/kernel/tests/thread_test.c) reported `[scheduler] Single thread yield: PASS`, two Boot → A → B → C → Boot cycles and `[scheduler] Round Robin: PASS`. They checked order, local values, states, heap statistics and PMM counts. The long series at this step used manual switching.
+
+At step 14.2.3.3 with 64 MiB GDB checked all nine entries to `thread_yield`, including the initial single-thread call. Exactly one thread was running, IF=DF=0 and `ESP % 16 == 12` at each entry. In a separate VM, clearing A's saved ESP at the second yield produced the fatal message and reached HLT with IF=0.
+
+### 14.2.3.4. Skipping blocked workers
+
+In the [thread tests](../src/kernel/tests/thread_test.c), Boot sets only suspended workers to `THREAD_BLOCKED` or `THREAD_READY` with IF=0. The workers stay linked. Each calls `thread_yield()` without naming its successor. This simulates availability changes. There is no blocking or wakeup API yet.
+
+Run the commands in 14.2.3.3. The trace lists workers between Boot's yield and its resumption. Cases 1–9 produced `ABC`, `AC`, `BC`, `AB`, `C`, `B`, `A`, `Boot only`, `ABC`. Case 8 leaves Boot running with the same saved ESP. Case 9 restores all workers and checks that their local counters and arrays survived resumption.
+
+Boot checks list order, states, visit counts, heap statistics and PMM counts. It compares each blocked worker's saved ESP and usable stack bytes before and after yielding. Static snapshots reserve 24600 bytes in the test build to avoid using the boot stack. All nine cases passed at 32, 64 and 128 MiB. A separate GDB run at 64 MiB confirmed execution order and unchanged blocked descriptors and stacks.
+
+### 14.2.3.5. Cooperative scheduler stress tests
+
+Build with `make -B build THREAD_TESTS=1` and run `qemu-system-i386 -kernel build/thread-tests/houston.elf -m 64`. The [test](../src/kernel/tests/thread_test.c) records actual arrivals and checks them against the enabled workers in list order on every return to Boot. One round starts with Boot yielding and ends when it regains control. A transfer counts a change of running thread.
+
+| Boot rounds | Blocked masks | Transfers | Visits per worker |
+|---:|---|---:|---:|
+| 25000 | 0 | 100000 | 25000 |
+| 250000 | 0 | 1000000 | 250000 |
+| 100000 | 7 → 0 | 237500 | 50000 |
+
+Bits 0, 1 and 2 block A, B and C. Boot repeats the eight masks 12500 times. Each pass gives 12 worker visits and 7 returns to Boot. Mask 7 produces no switch. Visit counts measure turns. CPU time can differ.
+
+The [test-only NASM probe](../src/arch/i386/cpu/context_test.asm) follows the [i386 cdecl contract](../include/kernel/tests/thread_test.h). It saves four registers and reserves 12 bytes for scratch storage and alignment. Before calling `thread_yield()` it checks 16-byte alignment and loads EBP, EBX, ESI and EDI with a per-thread seed and the next three values. On return it checks ESP against its saved value and verifies all markers. IF and DF must be clear on both sides. An ESP mismatch goes directly to the halt fallback. Other failures return false. One extra cycle outside the counts lets all suspended probes finish before the manual tests.
+
+All series passed at 32, 64 and 128 MiB with intact local arrays, stack canaries, saved frame bounds, list order and states. Heap statistics and PMM counts were unchanged at series boundaries. At 64 MiB both test and normal builds also booted through GRUB ISO. GDB sampled registers on both sides of the call. In a separate VM, overwriting EBX on Boot resumption triggered the expected failure. The test suite ends with `[thread] PASS` on success. IRQ preemption remains outside these tests.
