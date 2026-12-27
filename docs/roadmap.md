@@ -4,7 +4,7 @@
 
 > **Goal** — Build a small, readable kernel in stages while studying x86 architecture, booting, memory, interrupts, drivers and core OS mechanisms.
 >
-> **Current status.** The basic VMM and its integration tests have been accepted. Structural refactoring R1–R6 is complete. Interrupt testing covers the current project requirements. The heap starts with one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. Each new task or subtask requires explicit user approval.
+> **Current status.** The basic VMM and its integration tests have been accepted. Structural refactoring R1–R6 is complete. Interrupt testing covers the current project requirements. The heap starts with one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. Each new task or subtask requires explicit user approval. Stage 14 is complete. The standard shell runs in Boot without preemption.
 
 ## Accepted results and current sequence
 
@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 14.2.7 [Thread reclamation](specs/thread_reclamation.md) is complete. Next, verify the scheduler under section 14.3.
+Stage 14 is complete. See [acceptance results](architecture.md) in section 14.3.4. Next is 15.1, covering CPL, DPL, RPL and privilege transitions.
 
 ---
 
@@ -656,17 +656,24 @@ Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statisti
   - [x] 14.2.7.2. Implement and verify explicit reclamation of terminated workers.
   - [x] 14.2.7.3. Collect before allocation in thread_create() and verify 1000 rounds without Idle.
   - [x] 14.2.7.4. Collect in Idle and verify 1000 rounds with a pending IRQ0.
-- [ ] Avoid complex priorities and SMP.
+- [x] Avoid complex priorities and SMP.
 
 ### 14.3. Verification
 
-- [ ] Run two tasks.
-- [ ] Verify that they alternate.
-- [ ] Check context preservation.
-- [ ] Check each task's stack.
-- [ ] Test termination.
-- [ ] Test idle behavior.
-- [ ] Test prolonged execution.
+- [x] 14.3.1. Repeat the main suite and `exit_stress`.
+- [x] 14.3.2. Verify 1000 A/B rounds without yield.
+- [x] 14.3.3. Test creation, preemption and termination together.
+- [x] 14.3.4. Verify GRUB boot and the Shell and review stage 14.
+
+Verification criteria
+
+- [x] Run two tasks.
+- [x] Verify that they alternate.
+- [x] Check context preservation.
+- [x] Check each task's stack.
+- [x] Test termination.
+- [x] Test idle behavior.
+- [x] Test prolonged execution.
 
 **Acceptance criterion.** The scheduler runs multiple kernel threads in turn.
 

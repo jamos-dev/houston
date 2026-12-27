@@ -538,9 +538,9 @@ Test 13 checks all statistics fields, `NULL`, alignment, fragmentation, coalesci
 The kernel has no preemptive scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
 
 <a id="thread-context"></a>
-## 12. Kernel threads (14.1–14.2.4.7)
+## 12. Kernel threads (14.1–14.3)
 
-[thread.h](../include/kernel/thread.h) defines the types. The switch routine is linked. Manual launch works in tests. The kernel supports thread_create() and cooperative Round Robin. The design assumes one CPU, Ring 0 and a shared address space with a common CR3.
+Threads defined in [thread.h](../include/kernel/thread.h) run on one CPU in Ring 0 with a shared CR3. Each has a private stack. Round Robin supports voluntary yields and preemption after 5 PIT ticks. The standard shell runs in Boot without preemption.
 
 ### Context and first entry
 
@@ -944,3 +944,35 @@ Run `make -B THREAD_TESTS=1` and launch the normal suite and separate exit_stres
 QEMU at 32, 64 and 128 MiB reported `[thread] PASS` and `[thread] Idle reclaimed last worker x 1000 with pending IRQ0: PASS`. At 64 MiB from first entry to idle_loop GDB counted 2000 kfree() calls on the Idle stack with IF=0 and irq_depth=0 and 1000 pic_send_eoi(0) calls, two frees before each acknowledgement. Last ID 2008, list tail Boot. The normal Shell via GRUB at 64 MiB handled help, ticks (381 and 467) and mem.
 
 **Early wakeup.** The initial test unmasked IRQ0 in the worker. Under GDB Boot could wake before the scan. When Idle resumes, the old IRET restores IF=1 before the next CLI. In a separate VM GDB called thread_test_before_halt() at thread_exit() entry for worker 1010 to unmask a pending IRQ0 early. The wake_boot() handler ran before thread_reap_terminated(). Boot woke after one tick with worker 1010 still TERMINATED. Calling thread_create() from GDB collected it and left only worker 1011 after Boot. Production code does not change PIC masks for collection. Reclamation depends on reaching the next safe point.
+
+### 14.3.2. Sustained preemption with two workers
+
+After both short wake orders, [wake_pair()](../src/kernel/tests/thread_test.c) runs a third pass. Boot blocks and the first IRQ0 wakes A and B from Idle. For worker ticks 1 through 10000 the expected slot is `((tick - 1) / SCHEDULER_QUANTUM_TICKS) % 2`. A owns ticks 1–5, B owns 6–10 and the pattern repeats. On B's last tick the handler masks IRQ0 and makes Boot ready. Including the wakeup, the pass takes 10001 ticks.
+
+At each quantum boundary the worker's counter must be nonzero and different from its previous sample. [thread_test_spin](../src/arch/i386/cpu/context_test.asm) checks seven registers against private stack data and stops progress on a mismatch. Boot checks both stack markers and saved ESP bounds, its own local marker, blocked C's unchanged counter, heap statistics and PMM frame counts.
+
+After `make -B THREAD_TESTS=1`, repeat both runs from 14.2.6.4. The main suite and `exit_stress` passed in QEMU at 32, 64 and 128 MiB. In all three main runs, VGA — `[scheduler] A B x 1000, 10000 ticks without yield: PASS`, GDB — `pair_completed = {1000, 1000}`, `pair_failed = 0`.
+
+### 14.3.3. Worker lifecycle under preemption
+
+Build with `make -B THREAD_TESTS=1`. In a fresh VM follow 14.2.6.4, replacing the flag assignment with `set *(char*)&lifecycle_stress = 1` and saving VGA to `build/lifecycle-stress.vga`. Leave both flags clear for the main suite. Use an external timeout to catch a missing IRQ or a stalled handoff.
+
+In [test_lifecycle_stress()](../src/kernel/tests/thread_test.c), Boot creates A and B with interrupts disabled and blocks. For each of 1000 iterations, lifecycle_irq() checks the running ID on every worker tick and verifies progress at each quantum boundary. A → B → A → B takes 20 ticks. On tick 20 the handler masks IRQ0. Expiry still switches to A because the current interrupt is already being handled. A returns through the trampoline. B resumes its interrupted context and calls thread_exit(). Both check their local ID and stack marker before recording completion outside the worker stacks.
+
+Idle reclaims both workers before the test hook unmasks a pending IRQ0. This extra tick wakes Boot. The test controls interrupt delivery to guarantee this order. In normal operation an earlier wakeup is possible as described in 14.2.7.4. Boot checks 21 ticks per iteration, an empty list after Boot, one free heap block with 65528 usable bytes and unchanged PMM frame counts. Worker pointers are never used after reclamation.
+
+The main suite, `exit_stress` and `lifecycle_stress` passed in QEMU at 32, 64 and 128 MiB. In the lifecycle test GDB confirmed `lifecycle_finished = 2000` at `cpu_halt`. Both list head and tail pointed to Boot.
+
+### 14.3.4. Standard build acceptance
+
+Run `make -B iso`, check `grub-file --is-x86-multiboot build/houston.elf` and boot the ISO with `qemu-system-i386 -cdrom build/houston.iso -m 64`. Repeat with 32 and 128 MiB. The acceptance run used ISO_FILE and ISOFS_DIR to isolate the image and staging directory.
+
+The standard i386 ELF32 excludes integration test modules. At the shell prompt Boot is current, Idle is THREAD_READY outside the list and `scheduler_enabled = 0`. PIC masks `0xFC/0xFF` allow IRQ0 and IRQ1. Timer interrupts advance the tick count without switching threads. The test build exercises preemption separately.
+
+In all three VMs the virtual keyboard drove `help`, two calls to `ticks`, then `mem`, `help abc`, `unknown`, `reboot` and another `help`. The shell printed `Usage: help` and `Unknown command: unknown`. The prompt returned after reset. Tick values depend on input timing and free frame counts depend on the build.
+
+| RAM (MiB) | Ticks | Free frames | Free heap payload (bytes) |
+|---:|---:|---:|---:|
+| 32 | 90 → 142 | 7804 | 65528 |
+| 64 | 85 → 137 | 15996 | 65528 |
+| 128 | 85 → 137 | 32380 | 65528 |

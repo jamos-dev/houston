@@ -414,6 +414,8 @@ static void wake_boot(void)
 
 static volatile bool reverse_wakeup;
 static volatile bool pair_failed;
+static volatile unsigned pair_rounds;
+static volatile unsigned pair_completed[2];
 
 /* Tick zero wakes both workers. Sample each outgoing quantum before EOI.
  * Boot becomes eligible only on B's last tick, without a forced switch. */
@@ -440,11 +442,20 @@ static void wake_pair(void)
         return;
     }
 
-    unsigned slot = tick <= SCHEDULER_QUANTUM_TICKS ? 0 : 1;
+    /* Worker ticks start at one, immediately after the Idle wakeup. */
+    unsigned slot = ((tick - 1) / SCHEDULER_QUANTUM_TICKS) % 2;
     if (current != spinners[slot] || spinners[1 - slot]->state != THREAD_READY) {
         pair_failed = true;
     }
-    if (tick == 2 * SCHEDULER_QUANTUM_TICKS) {
+    if (tick % SCHEDULER_QUANTUM_TICKS == 0) {
+        uint32_t now = progress[slot];
+        if (!now || now == last_progress[slot]) {
+            pair_failed = true;
+        }
+        last_progress[slot] = now;
+        ++pair_completed[slot];
+    }
+    if (tick == 2 * pair_rounds * SCHEDULER_QUANTUM_TICKS) {
         pic_mask_irq(0);
         boot->state = THREAD_READY;
     }
@@ -604,8 +615,103 @@ static void test_exit_stress(void)
            IDLE_ROUNDS);
 }
 
+/* Two workers run two full rounds before either can finish. */
+#define LIFECYCLE_TICKS (4u * SCHEDULER_QUANTUM_TICKS)
+static volatile bool lifecycle_stress;
+static volatile unsigned lifecycle_ticks;
+static volatile unsigned lifecycle_finished;
+static volatile unsigned lifecycle_progress[2];
+
+static void lifecycle_irq(void)
+{
+    unsigned tick = lifecycle_ticks;
+    if (tick == LIFECYCLE_TICKS) {
+        /* Only Idle unmasks IRQ0 again, after reclaiming both workers. */
+        CHECK(pending_seen && !boot->next);
+        wake_boot();
+        return;
+    }
+
+    timer_handler();
+    unsigned slot = (tick / SCHEDULER_QUANTUM_TICKS) % 2;
+    CHECK(boot->state == THREAD_BLOCKED);
+    CHECK(thread_current()->id == lifecycle_finished + slot + 1);
+    if ((tick + 1) % SCHEDULER_QUANTUM_TICKS == 0) {
+        CHECK(lifecycle_progress[slot] != last_progress[slot]);
+        last_progress[slot] = lifecycle_progress[slot];
+    }
+    lifecycle_ticks = tick + 1;
+    if (lifecycle_ticks == LIFECYCLE_TICKS) {
+        pic_mask_irq(0);
+    }
+}
+
+static void lifecycle_worker(void *arg)
+{
+    unsigned slot = *(unsigned *)arg;
+    struct thread *self = thread_current();
+    volatile uint32_t marker = self->id;
+    while (lifecycle_ticks < LIFECYCLE_TICKS) {
+        ++lifecycle_progress[slot];
+    }
+
+    CHECK(cpu_interrupts_save() & EFLAGS_IF);
+    CHECK(thread_current() == self && marker == self->id);
+    CHECK(*(volatile uint32_t *)self->stack_base == marker);
+    CHECK(boot->state == THREAD_BLOCKED && marker == lifecycle_finished + 1);
+    ++lifecycle_finished;
+    if (slot == 1) {
+        thread_exit();
+    }
+    /* A returns through the trampoline. B resumes its suspended IRQ. */
+}
+
+static void test_lifecycle_stress(void)
+{
+    heap_stats_t empty;
+    unsigned slots[] = { 0, 1 };
+    uint32_t used = pmm_get_used_frames();
+    uint32_t free_frames = pmm_get_free_frames();
+    boot = thread_current();
+    CHECK(boot && !boot->next && heap_get_stats(&empty));
+    CHECK(empty.free_bytes == 65528 && empty.block_count == 1);
+    scheduler_enable();
+    pic_register_handler(0, lifecycle_irq);
+    wake_tick = 1;
+
+    for (unsigned round = 0; round < EXIT_ROUNDS; ++round) {
+        lifecycle_ticks = 0;
+        idle_ticks = 0;
+        pending_seen = false;
+        for (unsigned i = 0; i < 2; ++i) {
+            last_progress[i] = lifecycle_progress[i];
+            struct thread *t = thread_create(lifecycle_worker, &slots[i]);
+            CHECK(t && t->id == lifecycle_finished + i + 1);
+            *(volatile uint32_t *)t->stack_base = t->id;
+        }
+        uint32_t start = pit_get_ticks();
+        pic_unmask_irq(0);
+        CHECK(thread_test_block(false));
+        pic_mask_irq(0);
+        CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+        CHECK(!boot->next && lifecycle_finished == 2 * (round + 1));
+        CHECK(lifecycle_ticks == LIFECYCLE_TICKS && pending_seen && idle_ticks == 1);
+        CHECK(pit_get_ticks() - start == LIFECYCLE_TICKS + 1);
+        CHECK(same_heap(&empty));
+        CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    }
+    pic_register_handler(0, timer_handler);
+    printk("[thread] Lifecycle stress: %u rounds, %u workers: PASS\n",
+           EXIT_ROUNDS, lifecycle_finished);
+    printk("[thread] Lifecycle heap and PMM stable: PASS\n");
+}
+
 void thread_run_tests(void)
 {
+    if (lifecycle_stress) {
+        test_lifecycle_stress();
+        return;
+    }
     if (exit_stress) {
         test_exit_stress();
         return;
@@ -1101,8 +1207,12 @@ void thread_run_tests(void)
     printk("[scheduler] Pending IRQ0 before STI: PASS\n");
     printk("[scheduler] Idle wait and IRQ0 wakeup: PASS\n");
     pic_register_handler(0, wake_pair);
-    for (unsigned pass = 0; pass < 2; ++pass) {
-        reverse_wakeup = pass != 0;
+    /* Keep both one-round wake orders, then run A and B alone. */
+    const unsigned pair_runs[] = { 1, 1, SPIN_ROUNDS };
+    for (unsigned pass = 0; pass < sizeof(pair_runs) / sizeof(pair_runs[0]); ++pass) {
+        reverse_wakeup = pass == 1;
+        pair_rounds = pair_runs[pass];
+        pair_completed[0] = pair_completed[1] = 0;
         idle_ticks = 0;
         CHECK(spinners[0]->next == spinners[1]);
         for (unsigned i = 0; i < WORKERS; ++i) {
@@ -1114,7 +1224,7 @@ void thread_run_tests(void)
         CHECK(!(cpu_interrupts_save() & EFLAGS_IF));
         CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
         CHECK(boot_marker == 0xabcdef01 && !pair_failed);
-        CHECK(idle_ticks == 1 + 2 * SCHEDULER_QUANTUM_TICKS);
+        CHECK(idle_ticks == 1 + 2 * pair_rounds * SCHEDULER_QUANTUM_TICKS);
         CHECK(pit_get_ticks() - start == idle_ticks);
         CHECK(spinners[2]->state == THREAD_BLOCKED && progress[2] == last_progress[2]);
         for (unsigned i = 0; i < 2; ++i) {
@@ -1123,12 +1233,16 @@ void thread_run_tests(void)
             uintptr_t esp = (uintptr_t)t->saved_esp;
             CHECK(t->state == THREAD_READY && *(volatile uint32_t *)base == patterns[i]);
             CHECK(esp >= base + 4 && esp <= base + t->stack_size - 20);
-            CHECK(progress[i] && progress[i] != last_progress[i]);
+            CHECK(pair_completed[i] == pair_rounds);
             t->state = THREAD_BLOCKED;
         }
     }
     pic_register_handler(0, timer_handler);
+    CHECK(same_heap(&before));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
     printk("[scheduler] Idle to A B Boot in both wake orders: PASS\n");
+    printk("[scheduler] A B x %u, %u ticks without yield: PASS\n",
+           SPIN_ROUNDS, 2 * SPIN_ROUNDS * SCHEDULER_QUANTUM_TICKS);
     /* Two ticks exercise both an ordinary IRET and a wakeup on each round. */
     struct thread *idle = observed_idle;
     CHECK(idle && idle->state == THREAD_READY);

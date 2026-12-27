@@ -14,6 +14,7 @@ Trace a kernel from its first instruction to its first page mappings. Start with
 - Global and interrupt descriptor tables (GDT and IDT) with diagnostics for four CPU exceptions.
 - PIC and PIT initialization. QEMU checks covered timer IRQ0 delivery and masking on all 16 PIC lines. The standard build enables timer IRQ0 and keyboard IRQ1 (masks `0xFC/0xFF`). Memory tests keep `IF=0`.
 - Physical frame allocation based on the Multiboot memory map, virtual page mapping and unmapping, and explicit release of empty page tables.
+- Kernel threads with private stacks, Round Robin, PIT preemption, Idle and reclamation of terminated workers.
 
 ## Architecture
 
@@ -111,6 +112,17 @@ Test 13 checks `heap_get_stats()` during allocation, fragmentation, coalescing a
 [HEAP TEST] Frame leak: 0
 [HEAP TEST] SUCCESS
 ```
+
+### Testing kernel threads
+
+The standard shell runs in Boot. To exercise preemption, build a separate ELF and run it in QEMU.
+
+```bash
+make -B THREAD_TESTS=1
+qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf
+```
+
+Wait for `[thread] PASS` on VGA. For separate GDB runs of `exit_stress` and `lifecycle_stress`, see sections 14.2.6.4 and 14.3.3 of the [architecture guide](docs/architecture.md).
 
 ## Debugging
 
