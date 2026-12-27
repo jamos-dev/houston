@@ -393,6 +393,9 @@ void thread_test_before_halt(void)
     outb(PIC1_PORT, read_irr);
     while (!(inb(PIC1_PORT) & 1u)) {
     }
+    /* During reclamation stress, keep IRQ0 masked across the old IRET.
+     * Deliver the latched request only after this iteration reached Idle. */
+    pic_unmask_irq(0);
     pending_seen = true;
 }
 
@@ -447,7 +450,9 @@ static void wake_pair(void)
     }
 }
 
-/* Select in GDB at thread_run_tests entry. Retained stacks require a fresh VM. */
+/* Select at thread_run_tests entry in a fresh VM with an empty heap. */
+#define EXIT_ROUNDS 1000u
+#define LIVE_LIMIT 7u /* Seven 8248-byte pairs fit in 64 KiB. */
 static volatile bool exit_stress;
 static unsigned finished;
 
@@ -474,30 +479,48 @@ static void exit_worker(void *arg)
     }
     CHECK(thread_current() == self && marker == self->id);
     ++finished;
-    thread_exit();
+    if (self->id % 2 == 0) {
+        thread_exit();
+    }
+    /* Odd workers return through the trampoline. */
+}
+
+/* Completion evidence lives outside the stack that Idle will release. */
+static unsigned last_exit_id;
+
+static void last_worker(void *arg)
+{
+    (void)arg;
+    CHECK(cpu_interrupts_save() & EFLAGS_IF);
+    CHECK(boot->state == THREAD_BLOCKED);
+    last_exit_id = thread_current()->id;
+    /* Return through the trampoline. Only Idle can run next. */
 }
 
 static void test_exit_stress(void)
 {
-    struct thread *retained[7]; /* 64 KiB fits seven 8248-byte pairs. */
-    heap_stats_t stats;
+    struct thread *live[LIVE_LIMIT];
+    heap_stats_t stats, empty;
     volatile uint32_t marker = 0xabcdef01;
     uint32_t used = pmm_get_used_frames();
     uint32_t free_frames = pmm_get_free_frames();
     boot = thread_current();
     CHECK(boot && !boot->next && heap_get_stats(&stats));
     CHECK(stats.free_bytes == 65528);
+    empty = stats;
+    thread_test_reap();
+    CHECK(same_heap(&empty) && !boot->next);
     scheduler_enable();
     pic_register_handler(0, single_tick_irq);
 
-    for (unsigned i = 0; i < 7; ++i) {
+    for (unsigned i = 0; i < EXIT_ROUNDS; ++i) {
         uint32_t start = pit_get_ticks();
         struct thread *t = thread_create(exit_worker, NULL);
         CHECK(t && t->id == i + 1 && !t->next);
-        retained[i] = t;
+        CHECK(boot->next == t && t->state == THREAD_READY);
         *(volatile uint32_t *)t->stack_base = t->id;
         CHECK(heap_get_stats(&stats));
-        CHECK(stats.free_bytes == 65528 - 8248 * (i + 1));
+        CHECK(stats.free_bytes == empty.free_bytes - 8248);
         CHECK(thread_switch_to(t));
         if (i == 0) {
             CHECK(!finished && t->state == THREAD_READY);
@@ -508,26 +531,77 @@ static void test_exit_stress(void)
         CHECK(pit_get_ticks() - start == (i < 2 ? SCHEDULER_QUANTUM_TICKS : 0));
         CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
         CHECK(marker == 0xabcdef01 && !(cpu_interrupts_save() & EFLAGS_IF));
-        CHECK(same_heap(&stats));
+        CHECK(*(volatile uint32_t *)t->stack_base == t->id);
+        CHECK(!thread_switch_to(t) && same_heap(&stats));
+        /* The next valid creation may reuse this address. */
     }
     pic_register_handler(0, timer_handler);
-    /* The descriptor fits, but its stack cannot. Roll back the descriptor. */
-    CHECK(!thread_create(exit_worker, NULL) && same_heap(&stats));
+    CHECK(thread_test_idle_context() && !thread_test_pick_next());
+    CHECK(!thread_create(NULL, NULL) && same_heap(&stats));
+    CHECK(boot->next && boot->next->state == THREAD_TERMINATED);
     CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
-    struct thread *t = boot->next;
-    for (unsigned i = 0; i < 7; ++i) {
-        CHECK(t == retained[i] && t->id == i + 1 && t->state == THREAD_TERMINATED);
-        uintptr_t base = (uintptr_t)t->stack_base;
-        uintptr_t esp = (uintptr_t)t->saved_esp;
-        CHECK(esp >= base + 4 && esp <= base + t->stack_size - 20);
-        CHECK(*(volatile uint32_t *)base == t->id && !thread_switch_to(t));
-        t = t->next;
+    printk("[thread] Automatic reclaim x %u without Idle: PASS\n", finished);
+
+    /* Fill the heap with live workers. Creation must preserve every one. */
+    for (unsigned i = 0; i < LIVE_LIMIT; ++i) {
+        live[i] = thread_create(exit_worker, NULL);
+        CHECK(live[i] && live[i]->id == EXIT_ROUNDS + i + 1 && !live[i]->next);
     }
-    CHECK(!t && !thread_test_pick_next());
-    thread_yield();
-    CHECK(thread_current() == boot && marker == 0xabcdef01);
-    printk("[thread] Exit stress: %u retained, %u free bytes: PASS\n",
-           finished, (unsigned)stats.free_bytes);
+    CHECK(heap_get_stats(&stats) && stats.free_bytes == 7792);
+    CHECK(!thread_create(exit_worker, NULL) && same_heap(&stats));
+    CHECK(boot->next == live[0]);
+    for (unsigned i = 0; i < LIVE_LIMIT; ++i) {
+        CHECK(live[i]->state == THREAD_READY && live[i]->saved_esp);
+        CHECK(live[i]->next == (i + 1 < LIVE_LIMIT ? live[i + 1] : NULL));
+    }
+
+    /* Each exit hands off to the next worker, then the tail returns to Boot. */
+    CHECK(thread_switch_to(live[0]));
+    CHECK(finished == EXIT_ROUNDS + LIVE_LIMIT && thread_current() == boot);
+    CHECK(!thread_test_pick_next() && same_heap(&stats));
+    for (unsigned i = 0; i < LIVE_LIMIT; ++i) {
+        CHECK(live[i]->state == THREAD_TERMINATED);
+        live[i] = NULL;
+    }
+
+    /* Retry without an explicit drain. The failed attempt consumed no ID. */
+    struct thread *retry = thread_create(exit_worker, NULL);
+    CHECK(retry && boot->next == retry && !retry->next);
+    CHECK(retry->id == EXIT_ROUNDS + LIVE_LIMIT + 1);
+    CHECK(heap_get_stats(&stats) && stats.free_bytes == empty.free_bytes - 8248);
+    CHECK(thread_switch_to(retry));
+    CHECK(finished == EXIT_ROUNDS + LIVE_LIMIT + 1 && retry->state == THREAD_TERMINATED);
+    retry = NULL;
+    thread_test_reap();
+    CHECK(!boot->next && same_heap(&empty) && thread_test_idle_context());
+    thread_test_reap();
+    CHECK(!boot->next && same_heap(&empty));
+    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(marker == 0xabcdef01 && !(cpu_interrupts_save() & EFLAGS_IF));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    printk("[thread] Live limit, rollback, automatic retry and final drain: PASS\n");
+
+    /* Check the heap before another create can hide a missed Idle collection. */
+    pic_register_handler(0, wake_boot);
+    wake_tick = 1;
+    uint32_t start = pit_get_ticks();
+    for (unsigned i = 0; i < IDLE_ROUNDS; ++i) {
+        idle_ticks = 0;
+        pending_seen = false;
+        CHECK(thread_create(last_worker, NULL));
+        CHECK(thread_test_idle_round(marker + i));
+        pic_mask_irq(0);
+        CHECK(last_exit_id == finished + i + 1);
+        CHECK(pending_seen && idle_ticks == 1);
+        CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+        CHECK(!boot->next && marker == 0xabcdef01 && same_heap(&empty));
+        CHECK(observed_idle && observed_idle->state == THREAD_READY);
+    }
+    pic_register_handler(0, timer_handler);
+    CHECK(pit_get_ticks() - start == IDLE_ROUNDS);
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    printk("[thread] Idle reclaimed last worker x %u with pending IRQ0: PASS\n",
+           IDLE_ROUNDS);
 }
 
 void thread_run_tests(void)
@@ -1097,22 +1171,11 @@ void thread_run_tests(void)
     CHECK(exit_order == 2 && thread_current() == boot && boot->state == THREAD_RUNNING);
     CHECK(!thread_test_pick_next() && boot_marker == 0xabcdef01);
 
-    workers[2]->state = THREAD_READY;
-    idle_ticks = 0;
-    pic_register_handler(0, wake_boot);
-    pic_unmask_irq(0);
-    CHECK(thread_test_block(false));
-    pic_mask_irq(0);
-    pic_register_handler(0, timer_handler);
-    CHECK(exit_order == WORKERS && idle_rejected && idle_ticks == wake_tick);
-    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
-    CHECK(!(cpu_interrupts_save() & EFLAGS_IF) && boot_marker == 0xabcdef01);
-    CHECK(idle->state == THREAD_READY && *idle_guard == 0x1d1e1d1e);
-    for (unsigned i = 0; i < WORKERS; ++i) {
+    /* A and B are still linked. Do all checks using their pointers now. */
+    for (unsigned i = 0; i < 2; ++i) {
         struct thread *t = workers[i];
         CHECK(t->state == THREAD_TERMINATED && t->saved_esp);
-        CHECK(t->next == (i + 1 < WORKERS ? workers[i + 1] : peer));
-        CHECK(!thread_switch_to(t));
+        CHECK(t->next == workers[i + 1] && !thread_switch_to(t));
     }
     pic_register_handler(0, single_tick_irq);
     for (unsigned i = 0; i < SCHEDULER_QUANTUM_TICKS; ++i) {
@@ -1124,7 +1187,47 @@ void thread_run_tests(void)
     CHECK(boot_marker == 0xabcdef01 && !(cpu_interrupts_save() & EFLAGS_IF));
     CHECK(same_heap(&before));
     CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+
+    /* C exits to Idle, which can release all three before Boot resumes. */
+    peer_esp = peer->saved_esp;
+    uint32_t *blocked_esp[WORKERS];
+    workers[2]->state = THREAD_READY;
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        workers[i] = NULL;
+        blocked_esp[i] = spinners[i]->saved_esp;
+    }
+    idle_ticks = 0;
+    pic_register_handler(0, wake_boot);
+    pic_unmask_irq(0);
+    CHECK(thread_test_block(false));
+    pic_mask_irq(0);
+    pic_register_handler(0, timer_handler);
+    CHECK(exit_order == WORKERS && idle_rejected && idle_ticks == wake_tick);
+    CHECK(thread_current() == boot && boot->state == THREAD_RUNNING);
+    CHECK(!(cpu_interrupts_save() & EFLAGS_IF) && boot_marker == 0xabcdef01);
+    CHECK(idle->state == THREAD_READY && *idle_guard == 0x1d1e1d1e);
+    CHECK(boot->next == peer && peer->next == spinners[0]);
+    CHECK(peer->state == THREAD_BLOCKED && peer->saved_esp == peer_esp);
+    CHECK(!thread_test_pick_next());
+    for (unsigned i = 0; i < WORKERS; ++i) {
+        struct thread *t = spinners[i];
+        CHECK(t->next == (i + 1 < WORKERS ? spinners[i + 1] : NULL));
+        CHECK(t->state == THREAD_BLOCKED && t->saved_esp == blocked_esp[i]);
+        CHECK(*(volatile uint32_t *)t->stack_base == patterns[i]);
+    }
+    heap_stats_t after;
+    CHECK(heap_get_stats(&after));
+    CHECK(after.used_bytes + WORKERS * (sizeof(struct thread) + 8200u) == before.used_bytes);
     printk("[scheduler] Termination handoff to peer and Idle: PASS\n");
     printk("[thread] Worker return and explicit exit: PASS\n");
+    peer->state = THREAD_READY;
+    CHECK(thread_test_pick_next() == peer);
+    unsigned prior_stage = stage;
+    thread_yield();
+    CHECK(stage == prior_stage + 1 && thread_current() == boot);
+    CHECK(boot_marker == 0xabcdef01 && *idle_guard == 0x1d1e1d1e);
+    CHECK(!(cpu_interrupts_save() & EFLAGS_IF) && same_heap(&after));
+    CHECK(pmm_get_used_frames() == used && pmm_get_free_frames() == free_frames);
+    printk("[thread] Reap adjacent workers, preserve live contexts: PASS\n");
     printk("[thread] PASS\n");
 }

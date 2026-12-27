@@ -33,11 +33,17 @@ struct thread *thread_alloc(void)
     return thread;
 }
 
+/* Only detached workers with no live stack users reach this point. */
+static void release_thread_storage(struct thread *thread)
+{
+    kfree(thread->stack_base);
+    kfree(thread);
+}
+
 void thread_free(struct thread *thread)
 {
     if (thread) {
-        kfree(thread->stack_base);
-        kfree(thread);
+        release_thread_storage(thread);
     }
 }
 
@@ -59,6 +65,7 @@ static uint32_t preempt_count;
 static uint32_t next_thread_id = 1;
 
 static void idle_loop(void);
+static void thread_reap_terminated(void);
 
 bool thread_init(void)
 {
@@ -162,6 +169,7 @@ struct thread *thread_create(thread_entry_t entry, void *arg)
         return NULL;
     }
 
+    thread_reap_terminated();
     struct thread *thread = thread_alloc();
     if (!thread) {
         return NULL;
@@ -261,6 +269,36 @@ static void __attribute__((noreturn)) scheduler_error(void)
     thread_fallback();
 }
 
+/* The caller runs on its own stack outside IRQs. */
+static void thread_reap_terminated(void)
+{
+    if ((cpu_interrupts_save() & EFLAGS_IF) || irq_depth ||
+        !current_thread || current_thread->state != THREAD_RUNNING) {
+        scheduler_error();
+    }
+
+    struct thread *t = threads.head;
+    while (t) {
+        /* Removal clears next. Neither allocation is accessible after release. */
+        struct thread *next = t->next;
+        if (t->state == THREAD_TERMINATED) {
+            if (t == current_thread || t == &boot_thread || t == &idle_thread ||
+                !t->stack_base || !thread_list_remove(&threads, t)) {
+                scheduler_error();
+            }
+            release_thread_storage(t);
+        }
+        t = next;
+    }
+}
+
+#ifdef THREAD_TESTS
+void thread_test_reap(void)
+{
+    thread_reap_terminated();
+}
+#endif
+
 void thread_exit(void)
 {
     cpu_interrupts_disable();
@@ -273,6 +311,7 @@ static void idle_loop(void)
     for (;;) {
         /* Keep IF clear from the scan through the call to STI / HLT. */
         cpu_interrupts_disable();
+        thread_reap_terminated();
         struct thread *next = scheduler_pick_next(threads.head, current_thread, &idle_thread);
         if (!next) {
 #ifdef THREAD_TESTS

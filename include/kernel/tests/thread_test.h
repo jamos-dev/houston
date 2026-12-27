@@ -37,6 +37,10 @@ struct thread *thread_test_pick_next(void);
  * Arm a wake IRQ first if no ordinary peer is ready. */
 bool thread_test_terminate(void);
 
+/* Explicit collection on the running stack, IF=DF=0, outside IRQs.
+ * Discard all references to terminated workers before calling. */
+void thread_test_reap(void);
+
 /* Test-only blocking transfer. Preserve IF. Return false on rejection,
  * true on resumption. Set allow_idle only with a wake IRQ armed. */
 bool thread_test_block(bool allow_idle);

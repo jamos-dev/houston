@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 14.2.6.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document describes the kernel through step 14.2.7.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -910,3 +910,37 @@ Starting with 65528 free bytes, each pair consumed 8248 (32 descriptor, 8200 sta
 In a separate 64 MiB VM GDB set Boot to BLOCKED at the first thread_exit() entry, restored Boot to READY at idle_loop entry and redirected EIP to thread_exit(). Execution reached thread_fallback before switching with `FATAL: Invalid scheduler transition`. Idle stayed RUNNING, Boot READY and IF=0. This was an injected contract violation. The normal Shell via GRUB at 64 MiB handled help, ticks (364 and 449) and mem.
 
 In the normal 64 MiB test run GDB recorded two calls to pic_send_eoi(0) for two IRQ0 ticks during C → Idle → Boot. Boot received a full 5-tick quantum. After RET EIP=0x101aa1, ESP=0x15b6f0 matched the expected value and IF=0. Addresses apply to this build.
+
+### 14.2.7.2. Explicit reclamation
+
+Following the [14.2.7.1 design](specs/thread_reclamation.md), in THREAD_TESTS=1 the thread_test_reap() wrapper calls private thread_reap_terminated() on the running thread's stack. It requires IF=DF=0 and thread context outside IRQs. cpu_interrupts_save() checks the original IF and leaves it clear. Invalid IF, nonzero irq_depth or no running thread causes a fatal halt. At step 14.2.7.2 collection was explicit only.
+
+The scan in [thread.c](../src/kernel/thread.c) saves next before removal. A candidate must be THREAD_TERMINATED, own a stack and differ from Boot, Idle and the current thread. A terminated thread violating these constraints or failure of thread_list_remove() causes a halt before freeing that candidate. After removal release_thread_storage() calls kfree() first for stack_base and then for the descriptor. The same code serves thread_free() for unpublished objects. Tests discard references to terminated workers before collection.
+
+Run `make -B THREAD_TESTS=1` and `qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf` with an external timeout. At 32, 64 and 128 MiB after removing three adjacent workers the ready peer resumed and three blocked workers retained their links, ESP values and stack markers. Results were `[thread] Reap adjacent workers, preserve live contexts: PASS` and `[thread] PASS`.
+
+Repeat the exit_stress scenario from 14.2.6.4 in a fresh VM. All three sizes covered an empty scan, removal of seven workers, repeated collection and removal of a new worker with ID 8. The heap went from 7792 free bytes back to one block with 65528 free bytes. PMM counts stayed unchanged. GDB showed 16 kfree() calls during collection of eight pairs, ESP outside the released stacks, IF=0, irq_depth=0 and Boot as the list tail. The result was `[thread] Reap seven, retry and reap one: PASS`.
+
+In separate 64 MiB VMs GDB injected a terminated current thread, terminated Boot with a different current thread, terminated Idle in the list, irq_depth=1 and IF=1 at thread_test_reap() entry. All five reached thread_fallback() before kfree(). The normal Shell via GRUB at 64 MiB handled help, ticks (377 and 463) and mem.
+
+
+### 14.2.7.3. Reclamation before thread creation
+
+In both builds [thread_create()](../src/kernel/thread.c) calls thread_reap_terminated() after checking the current thread, entry and ID supply, before thread_alloc(). A null entry leaves the list and heap intact. For valid requests a later allocation failure does not undo reclamation. Failure returns NULL without consuming an ID. The explicit wrapper remains test-only. Idle collection follows in 14.2.7.4.
+
+The [contract](../include/kernel/thread.h) treats thread pointers as borrowed. Copy the ID for diagnostics before possible termination and collection. Never read a stale descriptor even to check its ID. In GDB at 64 MiB ESP was 0x15c63c at the first automatic release. With IF=0 and irq_depth=0 the kfree() calls released stack 0xc0000030 and descriptor 0xc0000008 for worker 1. Worker 2 received the same addresses. Addresses apply to this build.
+
+Run `make -B THREAD_TESTS=1` and repeat the GDB commands from 14.2.6.4 with exit_stress=1. The [updated test](../src/kernel/tests/thread_test.c) runs 1000 successive workers, returning for odd IDs and exiting explicitly for even IDs. After each exit before the next creation one pair remains allocated with 57280 bytes free. Seven live workers then leave 7792 bytes. The eighth attempt rolls back. After all seven exit, retry automatically collects all seven pairs and assigns ID 1008. The last worker is collected explicitly and the drain repeated. Boot remains with one free block of 65528 payload bytes and unchanged PMM counts.
+
+QEMU at 32, 64 and 128 MiB reported `[thread] Automatic reclaim x 1000 without Idle: PASS` and `[thread] Live limit, rollback, automatic retry and final drain: PASS`. The idle_loop breakpoint never fired. GDB showed finished=1008, tail ID 0, next_thread_id=1009. The normal suite without exit_stress reported `[thread] PASS` in all three cases. The normal Shell via GRUB at 64 MiB handled help, ticks (375 and 461) and mem.
+
+
+### 14.2.7.4. Reclamation in the Idle loop
+
+In [idle_loop()](../src/kernel/thread.c) thread_reap_terminated() runs immediately after CLI and before ready selection. With no ready peer the STI/HLT pair stays intact. Initial entry and subsequent iterations share this path. Collection runs on the permanent Idle stack with IF=0 outside IRQs. It can increase IRQ latency. The [tests](../src/kernel/tests/thread_test.c) check direct switch rejection for A and B before C exits. References to A, B and C are cleared before Boot blocks. After wakeup the checks cover an independent completion counter, the order and stacks of four blocked peers and release of three pairs.
+
+Run `make -B THREAD_TESTS=1` and launch the normal suite and separate exit_stress run using the commands in 14.2.6.4. The scenario without Idle is followed by 1000 Boot → last_worker → Idle → Boot rounds. Only in this check does IRQ0 stay masked at the PIC until the IRR check before STI. The test unmasks the pending request with IF=0. On every round Boot wakes after one IRQ0 and sees no successor and the original heap with 65528 free bytes before the next thread_create(). PMM counts stayed unchanged.
+
+QEMU at 32, 64 and 128 MiB reported `[thread] PASS` and `[thread] Idle reclaimed last worker x 1000 with pending IRQ0: PASS`. At 64 MiB from first entry to idle_loop GDB counted 2000 kfree() calls on the Idle stack with IF=0 and irq_depth=0 and 1000 pic_send_eoi(0) calls, two frees before each acknowledgement. Last ID 2008, list tail Boot. The normal Shell via GRUB at 64 MiB handled help, ticks (381 and 467) and mem.
+
+**Early wakeup.** The initial test unmasked IRQ0 in the worker. Under GDB Boot could wake before the scan. When Idle resumes, the old IRET restores IF=1 before the next CLI. In a separate VM GDB called thread_test_before_halt() at thread_exit() entry for worker 1010 to unmask a pending IRQ0 early. The wake_boot() handler ran before thread_reap_terminated(). Boot woke after one tick with worker 1010 still TERMINATED. Calling thread_create() from GDB collected it and left only worker 1011 after Boot. Production code does not change PIC masks for collection. Reclamation depends on reaching the next safe point.

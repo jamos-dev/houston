@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 14.2.6 [Thread termination](specs/thread_exit.md) is complete. Next, design resource reclamation for terminated threads.
+Stage 14.2.7 [Thread reclamation](specs/thread_reclamation.md) is complete. Next, verify the scheduler under section 14.3.
 
 ---
 
@@ -651,7 +651,11 @@ Across 20 repetitions of `clear`, `bad`, `help`, `mem`, `ticks`, memory statisti
   - [x] 14.2.6.2. Implement and verify the internal termination handoff.
   - [x] 14.2.6.3. Implement thread_exit() and natural termination on worker return.
   - [x] 14.2.6.4. Verify preemption, pending rescheduling, Idle rejection and memory exhaustion.
-- [ ] Release resources when a task finishes.
+- [x] 14.2.7. Reclaim terminated thread resources.
+  - [x] 14.2.7.1. Prepare the [reclamation design and test plan](specs/thread_reclamation.md).
+  - [x] 14.2.7.2. Implement and verify explicit reclamation of terminated workers.
+  - [x] 14.2.7.3. Collect before allocation in thread_create() and verify 1000 rounds without Idle.
+  - [x] 14.2.7.4. Collect in Idle and verify 1000 rounds with a pending IRQ0.
 - [ ] Avoid complex priorities and SMP.
 
 ### 14.3. Verification

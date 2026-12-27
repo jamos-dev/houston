@@ -31,17 +31,21 @@ struct thread {
 
 /* Single CPU, outside IRQ handlers, IF=DF=0. Initialize Boot and prepare off-list Idle (ID UINT32_MAX) once. */
 bool thread_init(void);
+/* Borrowed pointer. Do not retain references to workers that may exit
+ * and be collected. Copy the ID while the descriptor is still live. */
 struct thread *thread_current(void);
 
-/* Create a READY thread without switching. Call after thread_init() with IF=0
- * outside IRQ handlers. The caller keeps arg (possibly NULL) alive. The kernel
- * owns the returned descriptor and stack. Failure returns NULL without using an ID.
+/* Create a READY thread without switching. After thread_init(), IF=DF=0,
+ * outside IRQ handlers. The caller keeps arg (possibly NULL) alive.
+ * The returned pointer is borrowed. Before allocating, a valid request
+ * collects terminated workers, invalidating their pointers even if allocation
+ * fails. Failure returns NULL without consuming an ID.
  */
 struct thread *thread_create(thread_entry_t entry, void *arg);
 
 /* End the current worker, also on return from entry(arg). Ring 0, DF=0,
  * either IF, outside interrupts and guards. Boot and Idle cannot exit.
- * Invalid calls halt. The kernel retains the descriptor and stack. */
+ * Invalid calls halt. The descriptor and stack survive only until collection. */
 void thread_exit(void) __attribute__((noreturn));
 
 /* Switch to a published READY thread with IF=DF=0 outside IRQs and guards. Returns true only on resumption. */

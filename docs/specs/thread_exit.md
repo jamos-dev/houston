@@ -4,6 +4,8 @@
 
 **Approved design.** [Step 14.2.6.3](../architecture.md) implements public `thread_exit()` and termination on return from `entry(arg)`. See the [roadmap](../roadmap.md). Scope is one i386 CPU, Ring 0 and one address space.
 
+**Update after 14.2.7.** The test conditions below describe stage 14.2.6. [Reclamation](thread_reclamation.md) in thread_create() or Idle can now release the stack and descriptor before the caller resumes. Do not access them after possible collection.
+
 ## Contract
 
 Declaration in [thread.h](../../include/kernel/thread.h) for GNU C99:
