@@ -7,6 +7,9 @@
 #include "arch/i386/cpu.h"
 
 #include "arch/i386/interrupt_debug.h"
+#ifdef RING3_TESTS
+#include "kernel/tests/ring3_test.h"
+#endif
 
 #define PAGE_FAULT_PRESENT  (1u << 0)
 #define PAGE_FAULT_WRITE    (1u << 1)
@@ -62,6 +65,11 @@ static void invalid_opcode_handler(struct interrupt_frame *frame) {
 }
 
 static void general_protection_handler(struct interrupt_frame *frame) {
+#ifdef RING3_TESTS
+    if (ring3_handle_fault(frame, 0)) {
+        return;
+    }
+#endif
     printk("FATAL: General Protection Fault (Vector 13)\n");
     printk("  EIP: 0x%x  EFLAGS: 0x%x\n",
            frame->eip, frame->eflags);
@@ -71,6 +79,11 @@ static void general_protection_handler(struct interrupt_frame *frame) {
 
 static void page_fault_handler(struct interrupt_frame *frame) {
     uint32_t address = paging_read_cr2();
+#ifdef RING3_TESTS
+    if (ring3_handle_fault(frame, address)) {
+        return;
+    }
+#endif
     uint32_t error = frame->err;
 
     printk("FATAL: Page Fault (Vector 14)\n\n");

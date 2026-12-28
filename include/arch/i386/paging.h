@@ -3,6 +3,7 @@
 #ifndef HOUSTON_PAGING_H
 #define HOUSTON_PAGING_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "kernel/memory/pmm.h"
@@ -10,6 +11,9 @@
 #define PAGING_PAGE_SIZE          PMM_PAGE_SIZE
 #define PAGING_DIRECTORY_ENTRIES  1024u
 #define PAGING_TABLE_ENTRIES      1024u
+
+/* User mappings end below the kernel heap. */
+#define PAGING_USER_END 0xC0000000u
 
 /* Reserve the top 4 MiB of virtual space for the active paging structures. */
 #define PAGING_RECURSIVE_INDEX       1023u
@@ -98,9 +102,10 @@ extern uint32_t paging_read_cr2(void);
 extern void paging_flush_tlb(void);
 
 /* Requires active recursive paging. Only empty slots 1..1022 are eligible.
+ * User tables are restricted to slots below PAGING_USER_END.
  * Returns the new zeroed table or NULL. Paging owns the allocated frame.
  */
-volatile page_table_t *paging_create_table(uint32_t directory_index);
+volatile page_table_t *paging_create_table(uint32_t directory_index, bool user);
 
 /* Requires active recursive paging. Release a table created by
  * paging_create_table() at index 1..1022 only if all entries are zero.

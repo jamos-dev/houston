@@ -26,6 +26,7 @@ global pic_stub_15
 global pic_stub_common
 
 extern pic_handler
+extern interrupt_dispatch
 
 ; Vector base (after remap)
 PIC_VECTOR_SHIFT equ 32
@@ -115,21 +116,5 @@ pic_stub_15:
 ; ---- Common stub ----
 pic_stub_common:
     pushad
-    cld
-
-    ; Preserve the frame address across the C call.
-    mov ebx, esp
-
-    ; Align ESP to 16 bytes before CALL.
-    and esp, -16
-    sub esp, 12
-    push ebx
-
-    call pic_handler
-
-    ; Discard the argument and alignment padding.
-    mov esp, ebx
-
-    popad
-    add esp, 8
-    iret
+    mov eax, pic_handler
+    jmp interrupt_dispatch

@@ -29,6 +29,7 @@ GRUB_DIR := /usr/lib/grub/i386-pc
 ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
 	$(ARCH_DIR)/cpu/io.asm \
 	$(ARCH_DIR)/cpu/gdt_load.asm \
+	$(ARCH_DIR)/cpu/tss_load.asm \
 	$(ARCH_DIR)/cpu/cpu.asm \
 	$(ARCH_DIR)/cpu/context.asm \
 	$(ARCH_DIR)/memory/paging_cpu.asm \
@@ -51,17 +52,24 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 	$(KERNEL_DIR)/memory/pmm.c \
 	$(KERNEL_DIR)/memory/vmm.c \
 	$(KERNEL_DIR)/memory/heap.c \
+	$(KERNEL_DIR)/memory/user_stack.c \
 	$(KERNEL_DIR)/memory/multiboot_memory.c \
 	$(ARCH_DIR)/interrupts/interrupt_debug.c
 
 # Object files
 OBJ_DIR := build/obj
-TEST_MODES := $(THREAD_TESTS) $(THREAD_LIST_TESTS) $(HEAP_TESTS) $(VMM_TESTS)
+TEST_MODES := $(THREAD_TESTS) $(THREAD_LIST_TESTS) $(HEAP_TESTS) $(VMM_TESTS) $(RING3_TESTS)
 ifneq ($(word 2,$(filter 1,$(TEST_MODES))),)
 $(error Select only one test configuration)
 endif
 
-ifeq ($(THREAD_TESTS),1)
+ifeq ($(RING3_TESTS),1)
+CFLAGS += -DRING3_TESTS
+ASM_SRCS += $(ARCH_DIR)/cpu/user_code_test.asm $(ARCH_DIR)/cpu/user_mode.asm
+C_SRCS += $(KERNEL_DIR)/tests/ring3_test.c
+OBJ_DIR := build/ring3-tests/obj
+KERNEL_ELF := build/ring3-tests/houston.elf
+else ifeq ($(THREAD_TESTS),1)
 CFLAGS += -DTHREAD_TESTS
 ASM_SRCS += $(ARCH_DIR)/cpu/context_test.asm
 C_SRCS += $(KERNEL_DIR)/tests/thread_test.c
@@ -79,7 +87,8 @@ OBJ_DIR := build/heap-tests/obj
 KERNEL_ELF := build/heap-tests/houston.elf
 else ifeq ($(VMM_TESTS),1)
 CFLAGS += -DVMM_TESTS
-C_SRCS += $(KERNEL_DIR)/tests/vmm_test.c
+C_SRCS += $(KERNEL_DIR)/tests/vmm_test.c $(KERNEL_DIR)/tests/user_stack_test.c
+TEST_LDFLAGS := --wrap=pmm_alloc_frame --wrap=vmm_map_page
 OBJ_DIR := build/vmm-tests/obj
 KERNEL_ELF := build/vmm-tests/houston.elf
 else
@@ -105,7 +114,7 @@ build: dirs $(KERNEL_ELF)
 
 $(KERNEL_ELF): $(ALL_OBJS) $(LINKER_SCRIPT)
 	@echo "Linking $@..."
-	$(LD) -m elf_i386 -T $(LINKER_SCRIPT) -o $@ $(ALL_OBJS)
+	$(LD) -m elf_i386 $(TEST_LDFLAGS) -T $(LINKER_SCRIPT) -o $@ $(ALL_OBJS)
 	@echo "Build complete: $@"
 
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.asm

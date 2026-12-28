@@ -78,6 +78,19 @@ CHECK_SWITCH thread_test_idle_round
 ; One IRQ with all seven registers live and DF set. No C calls until CLD.
 global thread_test_irq
 thread_test_irq:
+    push ds
+    push es
+    push fs
+    push gs
+    ; Distinct null selectors exercise entry without usable data segments.
+    xor eax, eax
+    mov ds, ax
+    inc eax
+    mov es, ax
+    inc eax
+    mov fs, ax
+    inc eax
+    mov gs, ax
     pushad
     push esp
     mov eax, 1
@@ -110,6 +123,18 @@ thread_test_irq:
     jne .failed
     cmp ebp, 7
     jne .failed
+    mov ax, ds
+    test ax, ax
+    jnz .failed
+    mov ax, es
+    cmp ax, 1
+    jne .failed
+    mov ax, fs
+    cmp ax, 2
+    jne .failed
+    mov ax, gs
+    cmp ax, 3
+    jne .failed
     mov eax, 1
     jmp .done
 .failed:
@@ -120,6 +145,10 @@ thread_test_irq:
     jne thread_fallback
     mov [esp + 28], eax    ; POPAD returns the result in EAX
     popad
+    pop gs
+    pop fs
+    pop es
+    pop ds
     ret
 
 ; A private stack snapshot makes the markers specific to this worker.

@@ -189,7 +189,7 @@ static bool test_shared_frame(void)
     uint32_t frame = pmm_alloc_frame();
     CHECK(frame != PMM_INVALID_FRAME);
     for (uint32_t i = 1; i <= 3; ++i) {
-        CHECK(paging_create_table(i) != NULL);
+        CHECK(paging_create_table(i, false) != NULL);
         CHECK(vmm_map_page(i * TABLE_SPAN, frame, PAGING_WRITABLE));
     }
     CHECK(frame_cost(4));
@@ -228,6 +228,64 @@ static bool test_repeated_tables(void)
     return true;
 }
 
+static bool test_user_pages(void)
+{
+    const uint32_t last = PAGING_USER_END - PAGING_PAGE_SIZE;
+    const uint32_t prev = last - PAGING_PAGE_SIZE;
+    const uint32_t index = paging_directory_index(last);
+    const uint32_t rw = PAGING_USER | PAGING_WRITABLE;
+    const uint32_t mask = ~(PAGING_ACCESSED | PAGING_DIRTY);
+    volatile page_directory_t *dir = paging_get_directory();
+    uint32_t a = pmm_alloc_frame();
+    uint32_t b = pmm_alloc_frame();
+    CHECK(a != PMM_INVALID_FRAME && b != PMM_INVALID_FRAME && a != b);
+
+    CHECK(!vmm_map_page(FIRST_PAGE - PAGING_PAGE_SIZE, a, rw));
+    CHECK(!vmm_map_page(PAGING_USER_END, a, rw));
+    CHECK(!vmm_map_page(PAGING_RECURSIVE_TABLES_BASE, a, rw));
+    CHECK(!paging_create_table(index + 1, true));
+    CHECK(!vmm_map_page(last, a, rw | PAGING_PRESENT));
+    CHECK(!vmm_map_page(last + 1, a, rw));
+    CHECK(!vmm_map_page(last, a + 1, rw));
+    CHECK(frame_cost(2));
+
+    /* A read-only first mapping must allow a writable neighbor. */
+    CHECK(vmm_map_page(last, a, PAGING_USER));
+    CHECK(!vmm_map_page(prev, b, PAGING_WRITABLE));
+    CHECK(!vmm_map_page(last, b, rw));
+    CHECK(vmm_map_page(prev, b, rw));
+    CHECK(frame_cost(3));
+    volatile page_table_t *table = paging_get_table(index);
+    CHECK(table != NULL);
+    CHECK((dir->entries[index] & (PAGING_OFFSET_MASK & mask)) == (PAGING_PRESENT | rw));
+    CHECK((table->entries[paging_table_index(last)] & mask) == (a | PAGING_PRESENT | PAGING_USER));
+    CHECK((table->entries[paging_table_index(prev)] & mask) == (b | PAGING_PRESENT | rw));
+    CHECK(!(dir->entries[PAGING_RECURSIVE_INDEX] & PAGING_USER));
+    CHECK(translates(last + 1, a + 1));
+    *page(prev) = 42;
+    CHECK(*page(prev) == 42);
+    CHECK(vmm_unmap_page(last) && absent(last));
+    CHECK(!vmm_unmap_page(last));
+    CHECK(!paging_release_empty_table(index));
+    CHECK(vmm_unmap_page(prev) && absent(prev));
+    CHECK(paging_release_empty_table(index));
+    CHECK(frame_cost(2));
+
+    /* Reject a user mapping in an existing supervisor table. */
+    CHECK(vmm_map_page(FIRST_PAGE, a, 0));
+    CHECK(!vmm_map_page(FIRST_PAGE + PAGING_PAGE_SIZE, b, rw));
+    CHECK(!(dir->entries[1] & PAGING_USER));
+    CHECK(translates(FIRST_PAGE, a));
+    CHECK(vmm_unmap_page(FIRST_PAGE));
+    CHECK(paging_release_empty_table(1));
+    CHECK(vmm_map_page(FIRST_PAGE, b, rw));
+    CHECK(vmm_unmap_page(FIRST_PAGE));
+    CHECK(paging_release_empty_table(1));
+    CHECK(pmm_free_frame(a));
+    CHECK(pmm_free_frame(b));
+    return true;
+}
+
 static bool test_paging_integrity(void)
 {
     volatile page_directory_t *dir = paging_get_directory();
@@ -262,6 +320,7 @@ bool vmm_run_tests(void)
         {"Shared frame", test_shared_frame},
         {"Repeated lifecycle", test_repeated_lifecycle},
         {"Repeated tables", test_repeated_tables},
+        {"User pages", test_user_pages},
         {"Paging integrity", test_paging_integrity}
     };
     const uint32_t count = sizeof(tests) / sizeof(tests[0]);

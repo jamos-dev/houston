@@ -48,7 +48,8 @@ bool vmm_map_page(uint32_t virt, uint32_t phys, uint32_t flags)
     if (paging_page_offset(virt) || paging_page_offset(phys)) {
         return false;
     }
-    if (flags & ~PAGING_WRITABLE) {
+    bool user = (flags & PAGING_USER) != 0;
+    if ((flags & ~(PAGING_WRITABLE | PAGING_USER)) || (user && virt >= PAGING_USER_END)) {
         return false;
     }
 
@@ -59,10 +60,10 @@ bool vmm_map_page(uint32_t virt, uint32_t phys, uint32_t flags)
     volatile page_table_t *table;
 
     if (pde == 0) {
-        table = paging_create_table(directory_index);
+        table = paging_create_table(directory_index, user);
     } else {
         if (!(pde & PAGING_PRESENT) || !(pde & PAGING_WRITABLE) ||
-            (pde & (PAGING_USER | PAGING_PDE_PS))) {
+            (pde & PAGING_PDE_PS) || (pde & PAGING_USER) != (flags & PAGING_USER)) {
             return false;
         }
         table = paging_get_table(directory_index);
@@ -90,12 +91,13 @@ bool vmm_unmap_page(uint32_t virt)
     volatile page_directory_t *directory = paging_get_directory();
     pde_t pde = directory->entries[directory_index];
     if (!(pde & PAGING_PRESENT) || !(pde & PAGING_WRITABLE) ||
-        (pde & (PAGING_USER | PAGING_PDE_PS))) {
+        (pde & PAGING_PDE_PS) || ((pde & PAGING_USER) && virt >= PAGING_USER_END)) {
         return false;
     }
 
     volatile page_table_t *table = paging_get_table(directory_index);
-    if (table == NULL || !(table->entries[table_index] & PAGING_PRESENT)) {
+    if (table == NULL || !(table->entries[table_index] & PAGING_PRESENT) ||
+        (table->entries[table_index] & PAGING_USER) != (pde & PAGING_USER)) {
         return false;
     }
 

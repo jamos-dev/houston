@@ -10,9 +10,10 @@ extern char _boot_stack_pointer;
 static uint32_t page_directory_phys = PMM_INVALID_FRAME;
 static uint32_t first_page_table_phys = PMM_INVALID_FRAME;
 
-volatile page_table_t *paging_create_table(uint32_t directory_index)
+volatile page_table_t *paging_create_table(uint32_t directory_index, bool user)
 {
-    if (directory_index == 0 || directory_index >= PAGING_RECURSIVE_INDEX) {
+    if (directory_index == 0 || directory_index >= PAGING_RECURSIVE_INDEX ||
+        (user && directory_index >= paging_directory_index(PAGING_USER_END))) {
         return NULL;
     }
 
@@ -45,6 +46,10 @@ volatile page_table_t *paging_create_table(uint32_t directory_index)
 
     for (uint32_t i = 0; i < PAGING_TABLE_ENTRIES; ++i) {
         table->entries[i] = 0;
+    }
+    /* Expose the range only after clearing every stale PTE. */
+    if (user) {
+        directory->entries[directory_index] |= PAGING_USER;
     }
     paging_flush_tlb();
     return table;
@@ -100,7 +105,8 @@ bool paging_release_empty_table(uint32_t directory_index)
     volatile page_directory_t *directory = paging_get_directory();
     pde_t pde = directory->entries[directory_index];
     if (!(pde & PAGING_PRESENT) || !(pde & PAGING_WRITABLE) ||
-        (pde & (PAGING_USER | PAGING_PDE_PS))) {
+        (pde & PAGING_PDE_PS) ||
+        ((pde & PAGING_USER) && directory_index >= paging_directory_index(PAGING_USER_END))) {
         return false;
     }
 

@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 14 is complete. See [acceptance results](architecture.md) in section 14.3.4. Next is 15.1, covering CPL, DPL, RPL and privilege transitions.
+Stage 14 is complete. See [acceptance results](architecture.md) in section 14.3.4. Section 15.1 defines the [TSS layout](architecture.md#tss-layout) and adds its GDT descriptor. TR is loaded. User code and data descriptors are ready. VMM supports user pages. The first user stack is mapped. Section 15.1 is complete. Step 15.2.1 prepared the exception and IRQ handlers. Step 15.2.2 prepared the user code page. Step 15.2.3 verified execution in Ring 3 and #GP entry through the TSS. Step 15.2.4.1 passed six #GP checks. Step 15.2.4.2 verified five #PF faults and CR2. Step 15.2.4.3 passed memory integrity and negative tests. Step 15.2.5.1 received the first IRQ0 from Ring 3. Step 15.2.5.2 verified the TSS stack switch. Step 15.2.5.3 verified return from IRQ0 to Ring 3 and register preservation. Step 15.2.5.4 verified 1000 IRQ0 returns and memory integrity. Section 15.2 is complete. See the [regression results](architecture.md#ring3-regression). Next, define a minimal syscall ABI in 15.3.
 
 ---
 
@@ -683,20 +683,32 @@ Verification criteria
 
 ### 15.1. Privilege setup
 
-- [ ] Study CPL, DPL, RPL and privilege transitions.
-- [ ] Study the TSS on i386.
-- [ ] Define a minimal TSS.
-- [ ] Add a TSS descriptor.
-- [ ] Load the TSS.
-- [ ] Set up user code and data descriptors.
-- [ ] Prepare the user stack.
+- [x] Study CPL, DPL, RPL and privilege transitions.
+- [x] Study the TSS on i386.
+- [x] Define a minimal TSS.
+- [x] Add a TSS descriptor.
+- [x] Load the TSS.
+- [x] Set up user code and data descriptors.
+- [x] 15.1.7. Prepare the user stack.
+  - [x] 15.1.7.1. Support user pages in VMM and Paging.
+  - [x] 15.1.7.2. Create and verify the user stack.
+  - [x] 15.1.7.3. Test boundaries, memory protection and error handling.
 
 ### 15.2. Entering user mode
 
-- [ ] Implement the planned transition to Ring 3.
-- [ ] Verify execution of simple user code.
-- [ ] Test interrupt entry from Ring 3 and return.
-- [ ] Verify that user code runs without Ring 0 privileges.
+- [x] 15.2.1. Prepare exception and IRQ handlers for CPL changes.
+- [x] 15.2.2. Prepare the test program and user code page.
+- [x] 15.2.3. Enter Ring 3 via IRETD and verify program execution.
+- [x] 15.2.4. Verify privileged instruction restrictions and memory protection.
+  - [x] 15.2.4.1. Verify six expected #GP faults and resumption in Ring 3.
+  - [x] 15.2.4.2. Verify five #PF cases and CR2 addresses.
+  - [x] 15.2.4.3. Run negative tests and check memory integrity.
+- [x] 15.2.5. Test IRQ0, stack switching and return to Ring 3.
+  - [x] 15.2.5.1. Receive the first IRQ0 from Ring 3.
+  - [x] 15.2.5.2. Verify the TSS stack switch on IRQ0.
+  - [x] 15.2.5.3. Verify IRETD and register preservation.
+  - [x] 15.2.5.4. Check repeated IRQ0 delivery and memory integrity.
+- [x] 15.2.6. Run regression checks and review section 15.2.
 - [ ] Wait for a user program loader before running arbitrary ELF programs.
 
 ### 15.3. Syscalls

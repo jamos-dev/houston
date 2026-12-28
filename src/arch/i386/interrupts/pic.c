@@ -1,6 +1,9 @@
 /* Houston - PIC (8259A) initialization and management */
 
 #include <stdbool.h>
+#ifdef RING3_TESTS
+#include "kernel/tests/ring3_test.h"
+#endif
 #include "kernel/thread.h"
 #include "arch/i386/pic.h"
 #include "arch/i386/pit.h"
@@ -64,6 +67,11 @@ void pic_handler(struct interrupt_frame *frame) {
     }
     /* A resumed thread returns directly to the stub, without another EOI. */
     scheduler_irq_exit(frame->eflags);
+#ifdef RING3_TESTS
+    if (irq == 0) {
+        ring3_check_irq0(frame);
+    }
+#endif
 }
 
 void pic_mask_all(void) {

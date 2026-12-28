@@ -16,6 +16,7 @@ global idt_stub_ud
 global idt_stub_gp
 global idt_stub_pf
 global idt_stub_common
+global interrupt_dispatch
 global idt_load
 
 extern idt_handler
@@ -42,19 +43,38 @@ idt_stub_pf:
 
 idt_stub_common:
     pushad
-    cld                     ; C requires DF clear. IRET restores EFLAGS.
+    mov eax, idt_handler
 
-    ; cdecl: EBX preserves the frame address across the C call.
+; Shared with pic_stub_common. EAX = cdecl handler, ESP = PUSHAD frame.
+; EBX survives C and context switches. Keep segment slots outside the C frame.
+interrupt_dispatch:
     mov ebx, esp
-    and esp, -16
-    sub esp, 12             ; Align ESP to 16 bytes after pushing the argument.
-    push ebx
-    call idt_handler
+    push ds
+    push es
+    push fs
+    push gs
 
-    mov esp, ebx            ; Discard the argument and alignment padding.
+    ; Ring 0 SS is the flat kernel data selector, including on TSS entry.
+    mov dx, ss
+    mov ds, dx
+    mov es, dx
+    mov fs, dx
+    mov gs, dx
+    cld
+
+    and esp, -16
+    sub esp, 12
+    push ebx
+    call eax
+
+    lea esp, [ebx - 4 * 4]  ; Four 32-bit segment slots below the frame.
+    pop gs
+    pop fs
+    pop es
+    pop ds
     popad
     add esp, 8              ; Skip vector and error code.
-    iret
+    iretd                   ; Also restores ESP and SS on return to Ring 3.
 
 ; void idt_load(struct idt_ptr *ptr)
 idt_load:

@@ -21,13 +21,24 @@ struct gdt_ptr {
     uint32_t base;          /* Base address of GDT */
 } __attribute__((packed));
 
-/* GDT size - 3 entries */
-#define GDT_ENTRIES 3
+#define GDT_ENTRIES 6
 
 /* GDT entry indices */
-#define GDT_NULL     0
-#define GDT_CODE     1
-#define GDT_DATA     2
+#define GDT_NULL       0
+#define GDT_CODE       1
+#define GDT_DATA       2
+#define GDT_USER_CODE  3
+#define GDT_USER_DATA  4
+#define GDT_TSS        5
+
+/* Bits 15:3 select the entry, TI = 0 selects the GDT, RPL = 3. */
+#define GDT_USER_CODE_SELECTOR ((GDT_USER_CODE << 3) | 3)
+#define GDT_USER_DATA_SELECTOR ((GDT_USER_DATA << 3) | 3)
+
+#ifdef RING3_TESTS
+/* Read-only view of the TSS loaded by gdt_init(). */
+const struct tss_entry *gdt_test_tss(void);
+#endif
 
 void gdt_init(void);
 void gdt_load(struct gdt_ptr *ptr);

@@ -57,7 +57,9 @@ houston/
 │   │       ├── paging.h
 │   │       ├── pic.h
 │   │       ├── pit.h
-│   │       └── reboot.h
+│   │       ├── reboot.h
+│   │       ├── tss.h
+│   │       └── user_mode.h
 │   ├── drivers/
 │   │   ├── input/
 │   │   │   └── keyboard.h
@@ -73,11 +75,14 @@ houston/
 │   │   │   ├── heap.h
 │   │   │   ├── multiboot_memory.h
 │   │   │   ├── pmm.h
+│   │   │   ├── user_stack.h
 │   │   │   └── vmm.h
 │   │   ├── shell/
 │   │   │   └── shell.h
 │   │   └── tests/
 │   │       ├── heap_test.h
+│   │       ├── ring3_test.h
+│   │       ├── user_stack_test.h
 │   │       └── vmm_test.h
 │   └── lib/
 │       └── string.h
@@ -96,7 +101,10 @@ houston/
     │       │   ├── gdt.c
     │       │   ├── gdt_load.asm
     │       │   ├── io.asm
-    │       │   └── reboot.c
+    │       │   ├── reboot.c
+    │       │   ├── tss_load.asm
+    │       │   ├── user_code_test.asm
+    │       │   └── user_mode.asm
     │       ├── interrupts/
     │       │   ├── idt.c
     │       │   ├── idt_entry.asm
@@ -124,11 +132,14 @@ houston/
     │   │   ├── heap.c
     │   │   ├── multiboot_memory.c
     │   │   ├── pmm.c
+    │   │   ├── user_stack.c
     │   │   └── vmm.c
     │   ├── shell/
     │   │   └── shell.c
     │   └── tests/
     │       ├── heap_test.c
+    │       ├── ring3_test.c
+    │       ├── user_stack_test.c
     │       └── vmm_test.c
     └── lib/
         └── string.c
@@ -159,7 +170,7 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
 7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
-8. All builds call `heap_init()` and report any failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0 and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+8. All builds call `heap_init()`, `user_stack_init()` and `thread_init()` in order and halt on failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0 and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
 ### Shell line buffer (13.1.1)
 
@@ -330,14 +341,14 @@ The [paging layer](../include/arch/i386/paging.h) manages hardware tables. The m
 void paging_init(void);
 static inline volatile page_directory_t *paging_get_directory(void);
 static inline volatile page_table_t *paging_get_table(uint32_t directory_index);
-volatile page_table_t *paging_create_table(uint32_t directory_index);
+volatile page_table_t *paging_create_table(uint32_t directory_index, bool user);
 bool paging_release_empty_table(uint32_t directory_index);
 extern void paging_enable(uint32_t directory_phys);
 extern uint32_t paging_read_cr2(void);
 extern void paging_flush_tlb(void);
 ```
 
-For indices 1–1022, `paging_create_table()` requires a zero PDE. The paging layer allocates a frame, sets the PDE, flushes the TLB, clears the table through the recursive mapping and flushes the TLB again. The corresponding range must remain unused until the operation completes.
+For indices 1–1022, `paging_create_table()` requires a zero PDE. The paging layer allocates a frame, sets the PDE, flushes the TLB, clears the table through the recursive mapping and flushes the TLB again. The corresponding range must remain unused until the operation completes. With `user = true`, only indices 1–767 are valid. Paging sets U/S in the PDE after clearing the table and before the second TLB flush.
 
 `paging_release_empty_table()` checks all 1024 PTEs. Any nonzero entry prevents release, even with PRESENT clear. For an empty table, the paging layer saves the frame address, clears the PDE, flushes the TLB and returns the frame to the PMM. If the PMM refuses, the paging layer restores the PDE and flushes again. After successful removal, the old table pointer is invalid.
 
@@ -351,7 +362,9 @@ bool vmm_unmap_page(uint32_t virt);
 
 The [VMM](../src/kernel/memory/vmm.c) uses the active i386 tables. `vmm_translate()` checks presence, includes the offset and leaves the output parameter unchanged on failure. It does not check write permission.
 
-Mapping and unmapping require page-aligned addresses in the dynamic region. `vmm_map_page()` accepts an aligned physical address and flags of 0 or `PAGING_WRITABLE`. It creates a table if necessary and fills only a zero PTE. `vmm_unmap_page()` clears the entire present PTE. Both operations flush the TLB on success.
+`vmm_map_page()` requires aligned virtual and physical addresses. Flags may be zero or any combination of `PAGING_USER` and `PAGING_WRITABLE`. User mappings are restricted to `[0x00400000, 0xC0000000)`. The upper bound `PAGING_USER_END` excludes the kernel heap. Identity and recursive mappings are protected against changes in both modes.
+
+All present PTEs in a table must match the PDE's U/S bit. VMM rejects conflicts without changing permissions and fills only a zero PTE. The PDE permits writes while each PTE specifies its own R/W bit. `vmm_unmap_page()` clears a present PTE with matching U/S. Both operations flush the TLB on success. `vmm_translate()` does not check U/S. Callers must select safe physical frames and clear sensitive contents before Ring 3 access. VMM does not verify frame ownership.
 
 **Who frees the memory?** The paging layer owns page table frames. The caller retains ownership of the data frame. One frame can have multiple virtual addresses. Removing a mapping leaves both the data frame and the table allocated. Releasing an empty table requires an explicit call. The caller returns a data frame to the PMM only after all use has stopped and all dynamic mappings of that frame have been removed. The VMM does not count references.
 
@@ -428,7 +441,7 @@ The GDT defines flat Ring 0 code (selector `0x08`) and data (`0x10`) segments. `
 
 The [exception entry points](../src/arch/i386/interrupts/idt_entry.asm) handle division by zero or quotient overflow (#DE, 0), invalid opcode (#UD, 6), general protection (#GP, 13) and page fault (#PF, 14). When the privilege level stays the same, the CPU pushes EFLAGS, CS and EIP. For #GP and #PF it also pushes an error code. For #DE and #UD the assembly stub pushes zero in its place. The stub then saves the vector number and general-purpose registers.
 
-[struct interrupt_frame](../include/arch/i386/idt.h) describes these 52 bytes starting at the lowest stack address. The fields are EDI, ESI, EBP, the original ESP before PUSHAD, EBX, EDX, ECX, EAX, vector, error code, EIP, CS and EFLAGS. Exceptions and hardware IRQs share this frame format in Ring 0 without a privilege change.
+[struct interrupt_frame](../include/arch/i386/idt.h) describes these 52 bytes starting at the saved EDI. The fields are EDI, ESI, EBP, the original ESP before PUSHAD, EBX, EDX, ECX, EAX, vector, error code, EIP, CS and EFLAGS. Exceptions and hardware IRQs share this frame format in Ring 0 without a privilege change.
 
 The [C exception dispatcher](../src/arch/i386/interrupts/idt.c) prints diagnostics and halts the kernel. For #DE, #UD and #GP it calls `debug_print_interrupt_frame()`. On #PF the CPU records the faulting linear address in CR2. The handler reads it through NASM and prints the address, EIP, CS, EFLAGS and error code. The low bits distinguish a missing page from a protection violation, a read from a write and supervisor access from user access. The handler does not recover the page automatically.
 
@@ -436,7 +449,7 @@ The [C exception dispatcher](../src/arch/i386/interrupts/idt.c) prints diagnosti
 
 [Port I/O](../src/arch/i386/cpu/io.asm) uses NASM. F1 corrected how `outb()` reads its second argument. Under i386 cdecl each of these arguments occupies a four-byte slot. On entry, the routine reads the port from `[ESP+4]` and the data byte from `[ESP+8]`.
 
-The [IRQ stubs](../src/arch/i386/interrupts/irq_stubs.asm) push a zero error code and the vector. The common entry point `pic_stub_common` completes the 52-byte frame with `PUSHAD`, clears DF with `CLD` and saves the frame address in EBX. The stack is 16-byte aligned before `CALL`. The only argument to `pic_handler()` is a frame pointer. On return from C, the common stub restores ESP from EBX, executes `POPAD` and discards the vector and error code. `IRET` restores EIP, CS and EFLAGS, including IF and DF.
+The [IRQ stubs](../src/arch/i386/interrupts/irq_stubs.asm) push a zero error code and the vector. After `PUSHAD`, `pic_stub_common` passes the address of `pic_handler` in EAX and jumps to `interrupt_dispatch`. Exceptions pass the address of `idt_handler` in EAX. Both handlers take a frame pointer using i386 cdecl. See section 15.2.1.
 
 ### PIC and PIT
 
@@ -499,6 +512,7 @@ The [Makefile](../Makefile) uses GNU Make, i686-elf-gcc, NASM and i686-elf-ld. E
 | Command | Objects | ELF |
 |---|---|---|
 | `make iso` | `build/obj/` | `build/houston.elf` |
+| `make iso RING3_TESTS=1` | `build/ring3-tests/obj/` | `build/ring3-tests/houston.elf` |
 | `make iso VMM_TESTS=1` | `build/vmm-tests/obj/` | `build/vmm-tests/houston.elf` |
 | `make iso HEAP_TESTS=1` | `build/heap-tests/obj/` | `build/heap-tests/houston.elf` |
 
@@ -519,9 +533,10 @@ Only with `VMM_TESTS=1` does Make include the test source and define the macro t
 | 5 | Shared frame | Three mappings and data preservation as mappings are removed one by one |
 | 6 | Reuse | 256 full cycles at `0x00400000` |
 | 7 | Different tables | 64 consecutive cycles with indices 1–64 |
-| 8 | Integrity | Original structure addresses, protected PDEs, absence of dynamic tables and restoration of PMM counters |
+| 8 | User pages | Bounds, flags, PDE and PTE permissions, mode conflicts, table and frame release |
+| 9 | Integrity | Original structure addresses, protected PDEs, absence of dynamic tables and restoration of PMM counters |
 
-Each test saves both PMM counters before starting and checks that they return to their original values on success. Loops also check after each iteration. Reads and writes use `volatile` accesses through virtual addresses. Protected PDE comparisons account for hardware A/D bits. The first error stops the suite with `FAIL`. Success requires 8/8 tests and zero net frame consumption.
+Each test saves both PMM counters before starting and checks that they return to their original values on success. Loops also check after each iteration. Reads and writes use `volatile` accesses through virtual addresses. Protected PDE comparisons account for hardware A/D bits. The first error stops the suite with `FAIL`. Success requires 9/9 tests and zero net frame consumption.
 
 See the [README](../README.md) for run commands. At stage 7.7 the suite passed in QEMU with one CPU and 32, 64 and 128 MiB of RAM. R4 covered both builds with 64 MiB. These results come from previously accepted stages.
 
@@ -976,3 +991,198 @@ In all three VMs the virtual keyboard drove `help`, two calls to `ticks`, then `
 | 32 | 90 → 142 | 7804 | 65528 |
 | 64 | 85 → 137 | 15996 | 65528 |
 | 128 | 85 → 137 | 32380 | 65528 |
+
+<a id="tss-layout"></a>
+
+### 15.1. 32-bit TSS layout
+
+[struct tss_entry](../include/arch/i386/tss.h) describes the fixed 104 bytes of the i386 TSS. When an interrupt gate transfers control from Ring 3 to Ring 0, the CPU reads the kernel stack pointer `esp0` at offset 4 and selector `ss0` at offset 8 from the TSS. The `esp` field at offset 56 belongs to hardware task switching. Houston saves thread context in software.
+
+At offset 102, `iomap_base` gives the byte offset of the I/O permission map from the start of the TSS. The static instance in [gdt.c](../src/arch/i386/cpu/gdt.c) sets this field to 104 with a limit of 103, so there is no map. `ss0` holds kernel data selector `0x10` and `esp0` holds the address of `_boot_stack_pointer` (the boot stack top). All remaining fields are zero.
+
+[gdt.h](../include/arch/i386/gdt.h) defines six entries. `gdt_init()` sets up user code and data in entries 3 and 4. Entry 5 (selector `0x28`) holds the linear address of the TSS, byte limit `0x67` and access byte `0x89` (available 32-bit TSS, DPL 0). `LGDT` loads GDTR with limit `0x2F`. After `gdt_load()` returns, the kernel calls [tss_load(0x28)](../src/arch/i386/cpu/tss_load.asm) once. Under i386 cdecl, `LTR` reads the 16-bit selector from `[esp + 4]`, loads TR and sets Busy in the GDT. The current stack stays unchanged.
+
+In QEMU with 64 MiB, GRUB boot reached `Houston>`. In GDB, set `hbreak *tss_load`. Inspect `x/6gx &gdt` before and after `si`. The access byte of entry 5 changes from `0x89` to `0x8B`. In `monitor info registers`, expect TR selector `0x28`, base `&tss` and limit `0x67`. QEMU may display `TSS32-avl` for TR. Check Busy in GDT memory.
+
+The `gdt.c` module includes the header to check the size and three offsets with `_Static_assert`. Run `make -B` after header changes because the Makefile does not track header dependencies. After building, run these commands to inspect all fields in GDB.
+
+```sh
+i686-elf-gcc -std=gnu99 -m32 -ffreestanding -Wall -Wextra -Werror -Iinclude -g -fno-eliminate-unused-debug-types -x c -c include/arch/i386/tss.h -o build/tss-layout.o
+gdb -nx -batch build/tss-layout.o -ex 'ptype /o struct tss_entry'
+```
+
+#### User segments in the GDT
+
+Both segments have DPL 3, base 0 and effective limit `0xFFFFFFFF`. With G = 1, the encoded limit `0xFFFFF` uses 4 KiB units. Paging still restricts page access. The selector is `(index << 3) | 3`, where TI = 0 selects the GDT and RPL = 3 sets the requested privilege level.
+
+| Entry | Type | Selector | Value in GDB |
+|---|---|---|---|
+| 3 | Readable code (`0xFA`) | `GDT_USER_CODE_SELECTOR` = `0x1B` | `0x00CFFA000000FFFF` |
+| 4 | Writable data (`0xF2`) | `GDT_USER_DATA_SELECTOR` = `0x23` | `0x00CFF2000000FFFF` |
+
+In QEMU with 64 MiB, `x/6gx &gdt` confirmed both entries before and after `LTR`. The current `CS` remained `0x08` (Ring 0). Booting through GRUB reached the `Houston>` prompt.
+
+### 15.1.7.1. User pages
+
+GRUB boots in QEMU at 32, 64 and 128 MiB passed VMM (9/9) and Heap (13/13), both with `Frame leak: 0`. The standard build reached `Houston>`. Ring 0 tests inspect permission bits in the tables. Hardware enforcement from Ring 3 remains untested.
+
+### 15.1.7.2. First user stack
+
+The [stack bounds](../include/kernel/memory/user_stack.h) define `[0xBFFFE000, 0xC0000000)`. The upper bound coincides with the kernel heap base. With initial ESP = `0xC0000000`, the first 32-bit PUSH will write at `0xBFFFFFFC`. Page `0xBFFFD000` stays unmapped. It catches accesses to that page but cannot detect ESP skipping over it.
+
+With interrupts disabled, [user_stack_init()](../src/kernel/memory/user_stack.c) requires a zero PDE[767]. PMM supplies two data frames. VMM creates one table and maps PTE[1022–1023] as User RW. Before any user code runs, the kernel clears all 8192 bytes through their virtual addresses. The stack stays in the shared address space for the kernel lifetime. Current ESP and TSS.ESP0 remain unchanged.
+
+On failure the kernel returns any pending unmapped frame, removes installed mappings in reverse order, returns data frames and releases the empty table. Cleanup failure halts the kernel. A repeat call fails without changes.
+
+In GDB compare `x/2wx 0xFFFFFBFC` and `x/uw &pmm_used_frames` at entry to `user_stack_init` and `thread_init`. After initialization inspect `x/3wx 0xFFEFFFF4` and `dump binary memory build/user-stack.bin 0xBFFFE000 0xC0000000`. GRUB boots in QEMU at 32, 64 and 128 MiB consumed three more frames, preserved PDE[768], left PTE[1021] zero, cleared both pages completely and reached `Houston>`. At 64 MiB a simulated PMM failure on the second data page restored the frame count and zero PDE[767].
+
+### 15.1.7.3. User stack integration tests
+
+Build the [stack tests](../src/kernel/tests/user_stack_test.c) with `make -B VMM_TESTS=1`. Run `qemu-system-i386 -m 64 -kernel build/vmm-tests/houston.elf`. After nine VMM checks and heap setup, `user_stack_run_tests()` calls `user_stack_init()` with interrupts disabled. Only this test ELF uses GNU ld `--wrap` for `pmm_alloc_frame` and `vmm_map_page`. Calls pass through unchanged before the stack tests.
+
+The suite injects failures at each of three allocations (first data frame, table, second data frame) and two mappings. Each failure must leave the stack PDE zero and restore both PMM counters. During successful creation the wrapper fills both pages with `0xA5` before clearing. The test checks all 8192 bytes, distinct frames, PDE and PTE permissions, the absent guard, both endpoints and a four-byte write across the page boundary. Repeated initialization must preserve data. The test clears the stack and verifies the three-frame cost, heap state and unchanged kernel PDEs ignoring A/D.
+
+GRUB boots in QEMU at 32, 64 and 128 MiB produced `[VMM TEST] Passed: 9/9`, `[STACK TEST] Rollback: 5/5` and `[STACK TEST] SUCCESS`. The standard build reached `Houston>`. Ring 0 tests do not trigger a hardware #PF from Ring 3.
+
+### 15.2.1. Interrupt frames and segment registers
+
+On entry from Ring 3 to Ring 0 the CPU selects the stack from the TSS and saves the old SS and ESP before EFLAGS, CS and EIP. In [user_interrupt_frame](../include/arch/i386/idt.h) the 52-byte common frame precedes ESP at offset 52 and SS at offset 56. The full size is 60 bytes. `interrupt_frame_cpl()` reads the low two bits of the saved CS. [Diagnostics](../src/arch/i386/interrupts/interrupt_debug.c) read the extra fields only at source CPL 3. Only the low 16 bits of selectors are significant.
+
+The [shared NASM entry](../src/arch/i386/interrupts/idt_entry.asm) keeps the frame address in EBX and saves DS, ES, FS and GS in four separate 32-bit slots below it. Houston's kernel SS is `0x10` and selects the flat data segment. The entry copies SS into these four registers, clears DF and aligns ESP to 16 bytes before CALL. On return from C it sets ESP to EBX − 16, pops the segments in reverse order, executes POPAD and skips the vector and error code. IRETD restores EIP, CS and EFLAGS, plus ESP and SS when returning to Ring 3.
+
+Run `make -B THREAD_TESTS=1` followed by `qemu-system-i386 -m 64 -icount shift=8,sleep=off -kernel build/thread-tests/houston.elf`. [thread_test_irq](../src/arch/i386/cpu/context_test.asm) loads null selectors 0, 1, 2, 3 into DS, ES, FS and GS, sets DF and checks restoration after IRQ. The main suite printed `[thread] PASS` at 32, 64 and 128 MiB. Two `ticks` commands showed an increasing count in the standard build at 64 MiB. Separate GDB runs for #DE, #UD, #GP and #PF confirmed all four registers held `0x10` and DF was clear on C entry. ESP and SS output was tested with a synthetic frame.
+
+### 15.2.2. User code page
+
+**Step 15.2.2 build.** The `make -B RING3_TESTS=1` build calls [ring3_run_tests()](../src/kernel/tests/ring3_test.c) after `thread_init()`. Labels `user_test_start` and `user_test_end` delimit the 15-byte [NASM program](../src/arch/i386/cpu/user_code_test.asm) in `.rodata`. The program has no relocations. It is designed to add 10 and 20, pass the result through the stack to ECX and execute HLT at offset 14.
+
+`prepare_user_code()` requires a size of 1 through 4096 bytes and a zero PDE[1]. Code and table consume two frames. If mapping fails, the kernel returns the data frame. On success VMM sets User RW on the PDE and User RO on PTE[0]. With the current CR0.WP = 0 the kernel can zero the page and copy the image to `0x00400000`. Changing WP would require revisiting this write path. `verify_user_code()` checks permissions, program bytes and zero padding. The mapping remains until halt.
+
+**Step 15.2.2 build.** GRUB boots in QEMU at 32, 64 and 128 MiB produced `[RING3 TEST] User RO at 0x00400000, 15 bytes: PASS`. In GDB at `cpu_halt` inspect `x/wx 0xFFFFF004`, `x/wx 0xFFC01000` and `x/6i 0x00400000`. Only PDE[1] changed in the directory. At 64 MiB simulated PMM failures for both frames, a VMM failure, sizes 0 and 4097 and an occupied PDE[1] all preserved the original used frame count and PDE[1].
+
+### 15.2.3. First Ring 3 entry
+
+Only in the `RING3_TESTS=1` build, C calls [user_mode_enter](../include/arch/i386/user_mode.h) after checking the code page. The [NASM routine](../src/arch/i386/cpu/user_mode.asm) receives the entry address, stack top, code selector and data selector via i386 cdecl. It builds the IRETD frame, loads DS, ES, FS and GS, clears seven general registers and transfers control without returning. IF and IOPL are zero. The previous Boot frames may be overwritten.
+
+In GDB set `hbreak *0x00400000`, `hbreak *0x0040000E` and `hbreak *idt_stub_gp`. At the first stop CS = `0x1B`, SS and data selectors = `0x23`, ESP = `0xC0000000`, EFLAGS = `0x02`. Before HLT, EAX, EBX and ECX hold 30, 20 and 30. The command `x/wx 0xBFFFFFFC` shows 30 after PUSH and POP.
+
+**Step 15.2.3 build.** HLT raises #GP(0). The CPU selects SS0:ESP0 from the TSS. At handler entry `x/6wx $esp` shows the error code, HLT address, CS, EFLAGS, old ESP and SS. ESP is 24 bytes below `_boot_stack_pointer`. After the vector push and PUSHAD, the [test](../src/kernel/tests/ring3_test.c) checks the 60-byte frame address against the stack top and validates the saved context. On success the kernel prints `[RING3 TEST] CPL 3, result 30, HLT #GP(0), TSS stack: PASS` and halts. Other #GP faults retain fatal diagnostics.
+
+**Step 15.2.3 build.** GRUB boots in QEMU passed at 32, 64 and 128 MiB. At 64 MiB setting the target CS to 0 before IRETD or ECX to 0 before HLT in separate runs triggered fatal diagnostics without the final PASS. Resuming user code and IRQ0 from Ring 3 remain untested.
+
+### 15.2.4.1. Sequential #GP faults (original six-case build)
+
+In the `make -B RING3_TESTS=1` build the [NASM program](../src/arch/i386/cpu/user_code_test.asm) now occupies 40 bytes. After addition and PUSH/POP it runs six checks. Each prohibited instruction is followed by UD2 so unexpected fall-through raises #UD. With IF = 0 an unexpectedly successful HLT could stop the CPU. Bound QEMU runtime and require the final line for automated checks.
+
+[ring3_handle_gp()](../src/kernel/tests/ring3_test.c) checks the current test index, CPL, vector, error code, EIP, CS, SS, ESP, EAX/EBX/ECX (30/20/30) and frame location relative to TSS.ESP0. Only a match permits changing the saved EIP to the NASM continuation label. IRETD returns to Ring 3. After the fifth fault the continuation first loads DX = `0x10`. Mismatches retain fatal diagnostics. After the sixth check the kernel halts in Ring 0.
+
+| Operation | Fault EIP | #GP code | Resume EIP |
+|---|---|---|---|
+| `hlt` | `0x0040000E` | 0 | `0x00400011` |
+| `cli` | `0x00400011` | 0 | `0x00400014` |
+| `sti` | `0x00400014` | 0 | `0x00400017` |
+| `mov eax, cr3` | `0x00400017` | 0 | `0x0040001C` |
+| `in al, 0x64` | `0x0040001C` | 0 | `0x00400020` |
+| `mov ds, dx` | `0x00400024` | `0x10` | — |
+
+GRUB boots in QEMU at 32, 64 and 128 MiB printed `[RING3 TEST] #GP passed: 6/6`. In GDB set `thbreak *idt_stub_gp` before each fault and inspect `x/6wx $esp` at entry. All six hardware frames began 24 bytes below the boot stack top. For the first five returns set `thbreak` at the resume address and verify CS = `0x1B`, ESP = `0xC0000000`. Testing #PF and IRQ0 from Ring 3 remains separate work.
+
+### 15.2.4.2. Page protection from Ring 3
+
+The 15.2.4.2 `make -B RING3_TESTS=1` build used a 60-byte [NASM program](../src/arch/i386/cpu/user_code_test.asm). After the sixth #GP the kernel resumes at `0x00400028`. [ring3_handle_fault()](../src/kernel/tests/ring3_test.c) places the next memory probe address in saved EDI. POPAD restores it before IRETD. Reads use `mov edx, [edi]` and writes use `mov [edi], eax`. Passing kernel addresses to Ring 3 is limited to this test build.
+
+The [#PF handler](../src/arch/i386/interrupts/idt.c) reads CR2 immediately. Resumption requires matching vector, error code, CR2, EIP, selectors, stack and calculation results. Mismatches retain fatal diagnostics. Error 5 means a protected read, 7 a protected write and 6 a write to an absent page. All three are user accesses.
+
+| Operation | EIP | #PF code | CR2 |
+|---|---|---|---|
+| Kernel read | `0x00400028` | `0x05` | `0x00100000` |
+| Heap block write | `0x0040002C` | `0x07` | `0xC0000008` |
+| Code page padding write | `0x00400030` | `0x07` | `0x00400FFC` |
+| Guard page write | `0x00400034` | `0x06` | `0xBFFFDFFC` |
+| Page directory read | `0x00400038` | `0x05` | `0xFFFFF000` |
+
+The heap address shown is specific to the tested build. Before entry the kernel allocates four bytes via `kmalloc()`, stores `0xA5A5A5A5` and retains this payload until halt. The probe avoids the heap header.
+
+GRUB boots in QEMU at 32, 64 and 128 MiB printed `[RING3 TEST] Passed: 11/11`. In GDB use `thbreak *idt_stub_pf` for each entry and inspect `info registers cr2` and `x/6wx $esp`. All 11 kernel stack pointers were 24 bytes below TSS.ESP0. In 15.2.4.2 the final #PF ended the test in Ring 0.
+
+### 15.2.4.3. Memory integrity and negative tests
+
+In the `make -B RING3_TESTS=1` build, [save_memory_state()](../src/kernel/tests/ring3_test.c) saves both PMM counters, the directory and the identity, code, stack and heap tables before Ring 3 entry. The five page copies occupy 20 KiB of test kernel BSS. After 11 faults, `memory_intact()` compares all 5120 entries including the recursive PDE and guard PTE. Only hardware setting A/D in present entries is allowed. Clearing previously set bits fails the check.
+
+Checks cover the heap control word, all 4096 code bytes including padding and all 8192 user stack bytes. PUSH/POP leaves 30 in the last word and all other words zero. A marker at the Boot stack floor (`_kernel_end`) complements the check of each frame against TSS.ESP0. The active stack changes during exception handling. PMM counters must match their values after program setup.
+
+GRUB boots in QEMU at 32, 64 and 128 MiB printed `[RING3 TEST] Memory integrity: PASS` and `[RING3 TEST] Passed: 11/11`. A separate GDB comparison of the 64 KiB heap at entry to `user_mode_enter` and `cpu_halt` found identical dumps in all three cases.
+
+In 14 separate QEMU runs at 64 MiB, GDB injections prevented final success. Changes affected guest memory or registers only. To reproduce, start a fresh VM with `-S -s` for each injection, use `target remote localhost:1234`, `thbreak *<address or symbol>` and `continue`. Apply one change and use `continue` to reach diagnostics.
+
+| Stop location | One change per run | Result |
+|---|---|---|
+| First `ring3_handle_fault` | Vector 14 instead of 13 at offset 32 from the frame pointer | Fatal #GP |
+| First `idt_stub_gp` | Error 16 at `[ESP]` or EIP `0x00400011` at `[ESP+4]` | Fatal #GP |
+| `0x00400028` | `set $edi = 0x00100004` to obtain a different CR2 | Fatal #PF |
+| IRETD in `user_mode_enter` | Zero CS at `[ESP+4]` | Fatal #GP from Ring 0 |
+| `0x0040000E` | Replace HLT with NOP (`0x90`) | Fatal #UD on the next instruction |
+| `memory_intact` | Change the heap marker, code page tail, first user stack word, Boot marker, PMM counter, guard PTE, PDE[2] or U/S in PDE[1023] | `FAIL: memory integrity` |
+
+### 15.2.5.1. First IRQ0 from Ring 3
+
+In the `RING3_TESTS=1` build, after 11 faults and the memory check, the kernel points saved EIP at the two-byte `jmp short user_test_wait_irq` loop at the end of the 62-byte program. It sets IF in saved EFLAGS, records the PIT count and unmasks IRQ0. Live IF remains clear until IRETD. A pending IRQ0 may arrive before the first loop instruction.
+
+After tick processing, EOI and scheduler IRQ exit, `ring3_check_irq0()` checks the test phase, vector 32, user CS, loop EIP, saved IF and a tick increment of one. The test halts in Ring 0. If IRQ0 never arrives, the loop has no timeout.
+
+QEMU boots through GRUB at 32, 64 and 128 MiB printed `[RING3 TEST] IRQ0 from Ring 3: PASS`. In GDB at `thbreak *pic_stub_0`, `x/5wx $esp` showed EIP = `0x0040003C`, CS = `0x1B`, EFLAGS = `0x00010206`, ESP = `0xC0000000`, SS = `0x23`. The command `info registers cs eflags` showed CS = `0x08` and IF = 0. At 64 MiB changing saved EIP with `set {unsigned int}$esp=0x400000` triggered `FAIL: unexpected IRQ0 frame or tick`.
+
+### 15.2.5.2. TSS stack switch on IRQ0
+
+On entry from Ring 3 the CPU loads SS0:ESP0 from the TSS and saves five 32-bit words without an error code. At `pic_stub_0`, increasing addresses hold EIP, CS, EFLAGS, user ESP and SS. The stub adds a dummy zero error code and vector 32. PUSHAD saves another 32 bytes including the pre-PUSHAD ESP pointing to the vector. The C frame therefore starts at ESP0 − 60 and EIP resides at ESP0 − 20.
+
+Only in `RING3_TESTS=1`, `gdt_test_tss()` provides read-only access to the TSS. The NASM function `ring3_test_read_ss()` lies outside the user image and returns live SS in EAX. After CS validation, `irq0_stack_intact()` checks SS and SS0 against `0x10`, ESP0 against `_boot_stack_pointer`, frame placement, the zero error code and saved ESP and SS against `0xC0000000` and `0x23`. The function `user_stack_intact()` rechecks all 8192 user stack bytes.
+
+QEMU boots through GRUB at 32, 64 and 128 MiB printed `[RING3 TEST] IRQ0 stack switch: PASS`. At 64 MiB in GDB at `thbreak *pic_stub_0`, `x/2wx (char*)&tss+4` and `info registers ss esp` showed ESP0 = `0x00155970`, SS0 = SS = `0x10`, ESP = `0x0015595C`. At `thbreak *ring3_check_irq0`, `x/wx $esp+4` showed the frame pointer `0x00155934`. Addresses depend on the build.
+
+Seven separate 64 MiB runs changed one value each in GDB at entry to `ring3_check_irq0` — saved user ESP or SS, the first user stack word, SS0, ESP0, the ESP saved by PUSHAD or the dummy error code. All produced `FAIL: IRQ0 stack switch`. TSS fields were changed after the hardware transition. In 15.2.5.2 the test stopped before return from IRQ0.
+
+### 15.2.5.3. Return from IRQ0 to Ring 3
+
+In the 15.2.5.3 `RING3_TESTS=1` build after 11 checks the kernel sets seven distinct general register values and sets IF and DF in the return frame. In the 83-byte program, `jmp dword [esp-8]` at `0x0040003C` initially targets itself. After the first tick `ring3_check_irq0()` masks IRQ0, copies the frame into static storage before kernel stack reuse and changes only the jump target on the user stack to `0x00400040`. Saved EIP stays unchanged.
+
+ASM pops the segment registers, restores general registers with POPAD and skips the vector and dummy error code. IRETD restores EIP, CS, EFLAGS and, on return to Ring 3, ESP and SS. In particular DF is set again after CLD in the handler. User code stores DS, ES, FS, GS at ESP offsets −8, −10, −12, −14 without changing flags and triggers #GP(0) with HLT at `0x00400050`.
+
+Only in phase `WAIT_RETURN` does the kernel accept this final #GP separately from the 11 checks. It checks the HLT address, selectors, user ESP, seven registers, tick count and EFLAGS except RF, which the CPU may set in the saved flags on a fault. Success prints `[RING3 TEST] IRQ0 return to Ring 3: PASS` and halts.
+
+QEMU boots through GRUB at 32, 64 and 128 MiB passed with and without GDB. In GDB stop at `thbreak *pic_stub_0`, run `x/5wx $esp`, then `thbreak *0x0040003C`, `continue` and `info registers`. At 64 MiB after return CS = `0x1B`, ESP = `0xC0000000`, SS, DS, ES, FS, GS = `0x23`, EFLAGS = `0x00010606`. Seven separate changes after return (EAX, EBP, DF, IF, FS, EIP skipping the selector stores, ESP) produced `FAIL: IRQ0 return context`.
+
+### 15.2.5.4. Checking 1000 IRQ0 returns
+
+In the current `RING3_TESTS=1` build, [ring3_check_irq0()](../src/kernel/tests/ring3_test.c) masks IRQ0 and changes the jump target only at tick 1000. The next entry from Ring 3 confirms each of the first 999 returns. The final HLT #GP confirms the last return. The test does not require an instruction to execute between consecutive IRQ0 entries. There is no timeout.
+
+Before enabling IRQ0 the kernel saves a reference context. Each entry checks the PIT count increase since the start of the run (unsigned subtraction), vector, EIP, CS, seven registers, EFLAGS except RF, TSS, frame placement, user ESP and SS, all 8192 user stack bytes and the Boot stack marker. The function `irq_segments_intact()` reads the low 16 bits of the DS, ES, FS, GS slots saved by [interrupt_dispatch](../src/arch/i386/interrupts/idt_entry.asm) at 4, 8, 12 and 16 bytes below the PUSHAD frame.
+
+Before the run and after the final #GP, `memory_intact()` checks the directory and four page tables, PMM counters, markers, code page, user stack and all 64 KiB of heap. The heap snapshot adds 64 KiB to the test build BSS. After return, four selector stores are expected at ESP offsets −8, −10, −12, −14. The high 16 bits of the jump target and the result 30 remain intact.
+
+QEMU boots through GRUB at 32, 64 and 128 MiB printed `[RING3 TEST] IRQ0 memory integrity: PASS` and `[RING3 TEST] IRQ0 returns: 1000/1000`. For GDB run QEMU with `-m 64 -icount shift=8,sleep=off -kernel build/ring3-tests/houston.elf -S -s`. In a fresh GDB session with this ELF run `target remote :1234`, `thbreak *pic_stub_0`, `ignore 1 499`, `continue`. At entry 500, `p/d *(unsigned int*)&irq_count` gives 499. At `cpu_halt` in a successful run both `irq_count` and `tick_count` equal 1000.
+
+Nine separate runs at entry 500 changed EAX, DF in saved EFLAGS (`set {unsigned int}($esp+8) &= ~0x400`), FS, the first user stack word, the PIT counter, the last heap byte, the last code page byte, the PMM used frame count or the guard PTE. The first five changes were caught at that entry and the remaining four during the final memory check. None printed `1000/1000`.
+
+<a id="ring3-regression"></a>
+
+### 15.2.6. Regression checks and section 15.2 acceptance
+
+All six configurations built without warnings. For each configuration `readelf -h` confirmed ELF32 for Intel 80386 and `grub-file --is-x86-multiboot` confirmed Multiboot 1. Each ELF had a separate ISO built with `grub-mkrescue`. All 18 QEMU boots through GRUB passed at 32, 64 and 128 MiB. Results were checked in VGA text memory.
+
+| Command | Result at each RAM size |
+|---|---|
+| `make -B` | `Houston>`, PS/2 input, increasing PIT counter, one free heap block with 65528 payload bytes |
+| `make -B VMM_TESTS=1` | VMM 9/9, frame leak 0, stack creation rollback 5/5, `[STACK TEST] SUCCESS` |
+| `make -B HEAP_TESTS=1` | 13/13, frame leak 0 |
+| `make -B THREAD_LIST_TESTS=1` | `[thread list] PASS` |
+| `make -B THREAD_TESTS=1` | `[thread] PASS`, including preemption, Idle wakeup and worker reclamation |
+| `make -B RING3_TESTS=1` | 11/11, memory checks before and after IRQ0, 1000/1000 returns |
+
+The standard build received `help`, two calls to `ticks`, `mem`, `clear`, the unknown command `bad` and another `ticks` through QEMU monitor `sendkey`. At 64 MiB the counter increased from 234 to 297 and then 515. Exact values depend on input timing. The output of `nm build/houston.elf` contained no test entry points or VMM wrappers.
+
+Thread tests used `-icount shift=8,sleep=off`. Two additional runs at each RAM size used `-kernel build/thread-tests/houston.elf` with one GDB flag set at entry to `thread_run_tests` per run — `set *(char*)&exit_stress = 1` or `set *(char*)&lifecycle_stress = 1`. Both 1000 automatic reclaims without Idle and 1000 last-worker reclaims by Idle passed. After 1000 lifecycle rounds, `lifecycle_finished = 2000` with stable heap and PMM state.
+
+In four separate standard ISO boots at 64 MiB, GDB temporarily replaced the first instructions of `shell_run` in guest memory with division by zero, UD2, loading a null SS or a read from `0x80000000`. Each run halted with the expected Ring 0 diagnostic — #DE (0), #UD (6), #GP (13), #PF (14). The #PF address matched and the error code was 0.
+
+Section 15.2 is complete. Coverage includes one built-in Ring 3 program. System calls, arbitrary ELF loading and switching between user processes are outside this check.

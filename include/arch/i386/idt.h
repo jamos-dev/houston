@@ -22,7 +22,7 @@ struct idt_ptr {
     uint32_t reserved;    /* Reserved, must be 0 */
 } __attribute__((packed));
 
-/* Ring 0 exception frame without a privilege change. */
+/* Common exception and IRQ frame, starting at the saved EDI. */
 struct interrupt_frame {
     uint32_t edi;
     uint32_t esi;
@@ -44,6 +44,23 @@ _Static_assert(offsetof(struct interrupt_frame, vector) == 32, "Invalid vector o
 _Static_assert(offsetof(struct interrupt_frame, err) == 36, "Invalid error code offset");
 _Static_assert(offsetof(struct interrupt_frame, eip) == 40, "Invalid EIP offset");
 _Static_assert(offsetof(struct interrupt_frame, eflags) == 48, "Invalid EFLAGS offset");
+
+/* Only present on a Ring 3 to Ring 0 transition in protected mode. */
+struct user_interrupt_frame {
+    struct interrupt_frame common;
+    uint32_t user_esp;
+    uint32_t user_ss; /* Only the low 16 bits hold the selector. */
+};
+
+_Static_assert(sizeof(struct user_interrupt_frame) == 60, "Invalid user frame size");
+_Static_assert(offsetof(struct user_interrupt_frame, user_esp) == 52, "Invalid user ESP offset");
+_Static_assert(offsetof(struct user_interrupt_frame, user_ss) == 56, "Invalid user SS offset");
+
+/* The saved CS identifies the interrupted context, not the current handler. */
+static inline uint32_t interrupt_frame_cpl(const struct interrupt_frame *frame)
+{
+    return frame->cs & 3u;
+}
 
 #define IDT_INT_GATE_RING0    0x8E  /* Interrupt gate, Ring 0 */
 #define IDT_TRAP_GATE_RING0   0x8F  /* Trap gate, Ring 0 */

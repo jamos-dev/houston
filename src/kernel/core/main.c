@@ -12,10 +12,14 @@
 #include "arch/i386/cpu.h"
 #include "kernel/memory/pmm.h"
 #include "kernel/memory/heap.h"
+#include "kernel/memory/user_stack.h"
 #include "kernel/thread.h"
 #include "arch/i386/paging.h"
-#ifdef VMM_TESTS
+#ifdef RING3_TESTS
+#include "kernel/tests/ring3_test.h"
+#elif defined(VMM_TESTS)
 #include "kernel/tests/vmm_test.h"
+#include "kernel/tests/user_stack_test.h"
 #elif defined(THREAD_TESTS)
 #include "kernel/tests/thread_test.h"
 #elif defined(THREAD_LIST_TESTS)
@@ -76,6 +80,17 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
         cpu_halt();
     }
 
+#ifdef VMM_TESTS
+    if (!user_stack_run_tests()) {
+        cpu_halt();
+    }
+#else
+    if (!user_stack_init()) {
+        printk("FATAL: User stack initialization failed\n");
+        cpu_halt();
+    }
+#endif
+
     if (!thread_init()) {
         printk("FATAL: Boot thread initialization failed\n");
         cpu_halt();
@@ -87,7 +102,9 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     }
 #endif
 
-#ifdef THREAD_TESTS
+#ifdef RING3_TESTS
+    ring3_run_tests();
+#elif defined(THREAD_TESTS)
     thread_run_tests();
 #elif defined(THREAD_LIST_TESTS)
     thread_list_run_tests();

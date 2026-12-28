@@ -7,6 +7,7 @@
 #include "arch/i386/cpu.h"
 #include "kernel/console/printk.h"
 
+_Static_assert(HEAP_BASE >= PAGING_USER_END, "Heap overlaps user range");
 _Static_assert(HEAP_BASE % (PAGING_TABLE_ENTRIES * PAGING_PAGE_SIZE) == 0,
                "Heap must start at a page table boundary");
 _Static_assert(HEAP_PAGE_COUNT > 0 && HEAP_PAGE_COUNT <= PAGING_TABLE_ENTRIES,

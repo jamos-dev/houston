@@ -18,7 +18,7 @@ bool thread_test_yield(uint32_t seed);
 bool thread_test_idle_round(uint32_t seed);
 
 /* i386 cdecl, Ring 0, IF=DF=0 on entry and return. Wait for one IRQ.
- * Return true in EAX if ESP, GPRs, IF and DF survived. Preserve other GPRs. */
+ * Return true in EAX if ESP, GPRs, IF, DF and four null data selectors survived. Preserve other GPRs. */
 bool thread_test_irq(void);
 
 /* Non-returning i386 cdecl thread entry. IF=1, DF=0. Uses all GPRs and
