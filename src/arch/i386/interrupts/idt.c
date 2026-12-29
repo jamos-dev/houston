@@ -4,6 +4,7 @@
 #include "arch/i386/paging.h"
 #include "arch/i386/pic.h"
 #include "kernel/console/printk.h"
+#include "drivers/video/vga.h"
 #include "arch/i386/cpu.h"
 
 #include "arch/i386/interrupt_debug.h"
@@ -18,6 +19,7 @@
 static struct idt_entry idt[IDT_ENTRIES];
 struct idt_ptr idt_ptr;
 
+extern void idt_stub_syscall(void);
 extern void idt_stub_de(void);
 extern void idt_stub_ud(void);
 extern void idt_stub_gp(void);
@@ -119,11 +121,46 @@ void idt_handler(struct interrupt_frame *frame) {
     }
 }
 
+#define SYS_WRITE 1u
+#define SYS_WRITE_MAX 256u
+
+static int32_t sys_write(uint32_t address, uint32_t length)
+{
+    if (length == 0) {
+        return 0;
+    }
+    if (length > SYS_WRITE_MAX) {
+        return -2;
+    }
+    if (!paging_user_readable(address, length)) {
+        return -3;
+    }
+
+    /* On this single CPU the interrupt gate keeps mappings stable until return. */
+    const char *buffer = (const char *)(uintptr_t)address;
+    for (uint32_t i = 0; i < length; ++i) {
+        vga_putchar(buffer[i]);
+    }
+    return (int32_t)length;
+}
+
+/* Called by interrupt_dispatch. POPAD restores the result from the frame. */
+void syscall_dispatch(struct interrupt_frame *frame)
+{
+    if (interrupt_frame_cpl(frame) == 3 && frame->eax == SYS_WRITE) {
+        frame->eax = (uint32_t)sys_write(frame->ebx, frame->ecx);
+    } else {
+        frame->eax = (uint32_t)-1;
+    }
+}
+
 void idt_init(void) {
     idt_set_gate(IDT_VECTOR_DIVIDE_ERROR,      (uint32_t)idt_stub_de,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
     idt_set_gate(IDT_VECTOR_INVALID_OPCODE,    (uint32_t)idt_stub_ud,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
     idt_set_gate(IDT_VECTOR_GENERAL_PROTECT,   (uint32_t)idt_stub_gp,  GDT_CODE_SELECTOR, IDT_INT_GATE_RING0);
     idt_set_gate(IDT_VECTOR_PAGE_FAULT,        (uint32_t)idt_stub_pf,  GDT_CODE_SELECTOR, IDT_TRAP_GATE_RING0);
+
+    idt_set_gate(IDT_VECTOR_SYSCALL, (uint32_t)idt_stub_syscall, GDT_CODE_SELECTOR, IDT_INT_GATE_RING3);
 
     idt_ptr.limit = sizeof(idt) - 1;
     idt_ptr.base  = (uint32_t)&idt;

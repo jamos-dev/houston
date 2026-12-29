@@ -13,6 +13,7 @@
 #define PAGING_TABLE_ENTRIES      1024u
 
 /* User mappings end below the kernel heap. */
+#define PAGING_USER_START (1u << PAGING_DIRECTORY_SHIFT) /* Skip identity-mapped PDE 0. */
 #define PAGING_USER_END 0xC0000000u
 
 /* Reserve the top 4 MiB of virtual space for the active paging structures. */
@@ -113,6 +114,9 @@ volatile page_table_t *paging_create_table(uint32_t directory_index, bool user);
  * Returns false if validation or frame release fails.
  */
 bool paging_release_empty_table(uint32_t directory_index);
+
+/* Check a nonempty range in the active address space. */
+bool paging_user_readable(uint32_t address, uint32_t length);
 
 /* Call once after PMM initialization to set up and enable paging. */
 void paging_init(void);

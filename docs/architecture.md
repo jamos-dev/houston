@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document describes the kernel through step 14.2.7.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through 15.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -550,7 +550,7 @@ Test 13 checks all statistics fields, `NULL`, alignment, fragmentation, coalesci
 
 ## 11. Current limitations
 
-The kernel has no preemptive scheduler, user mode, system calls, separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
+PIT preemption of kernel threads and a built-in Ring 3 program are available in separate test builds. The kernel supports `SYS_WRITE`. It has no separate process address spaces, demand paging, SMP, VFS, internal ELF loader or userspace. GRUB loads the kernel ELF.
 
 <a id="thread-context"></a>
 ## 12. Kernel threads (14.1–14.3)
@@ -1186,3 +1186,106 @@ Thread tests used `-icount shift=8,sleep=off`. Two additional runs at each RAM s
 In four separate standard ISO boots at 64 MiB, GDB temporarily replaced the first instructions of `shell_run` in guest memory with division by zero, UD2, loading a null SS or a read from `0x80000000`. Each run halted with the expected Ring 0 diagnostic — #DE (0), #UD (6), #GP (13), #PF (14). The #PF address matched and the error code was 0.
 
 Section 15.2 is complete. Coverage includes one built-in Ring 3 program. System calls, arbitrary ELF loading and switching between user processes are outside this check.
+
+<a id="syscall-abi"></a>
+
+### 15.3.1. Minimal i386 syscall ABI
+
+**Status.** This defines the contract between Ring 3 code and the kernel. The kernel implements [`SYS_WRITE`](#sys-write). The entry mechanism is specified in [step 15.3.2](#syscall-entry). The call number selects an operation inside the kernel independently of the entry mechanism. This ABI is specific to Houston.
+
+#### Registers
+
+Each argument occupies 32 bits. No additional arguments are passed on the user stack.
+
+| Register | On entry | On success or error |
+|---|---|---|
+| `EAX` | Call number, `uint32_t` | Result, `int32_t` |
+| `EBX` | Argument 1 | Preserved |
+| `ECX` | Argument 2 | Preserved |
+| `EDX` | Argument 3 | Preserved |
+
+Unused arguments are ignored. The kernel preserves ESI, EDI, EBP, user ESP, SS, CS, DS, ES, FS, GS and resumes at the instruction following the call. Ordinary execution without debugging preserves arithmetic flags, DF and IF. The sign of EAX indicates an error. User code can execute `test eax, eax` followed by `js error`. There is no separate errno.
+
+With the existing [interrupt frame](../include/arch/i386/idt.h), C reads saved EAX, EBX, ECX, EDX at byte offsets 28, 16, 24, 20 from the frame base. The result goes into `frame->eax` as the 32-bit representation of the signed value. On the [common return path](../src/arch/i386/interrupts/idt_entry.asm), POPAD loads EAX from the frame, overwriting any value left in the register by C. IRETD restores the user context. The kernel uses cdecl internally when ASM calls C.
+
+#### First call and validation order
+
+`SYS_WRITE = 1` sends a byte range to the console. EBX holds linear address `buf`, ECX holds byte count `len`, and EDX is ignored. The limit `SYS_WRITE_MAX = 256` keeps the work per call small. A buffer may cross a page boundary.
+
+| Condition in evaluation order | EAX result |
+|---|---|
+| Unknown number, including 0 | `-1` (`0xFFFFFFFF`) |
+| `len == 0` at any address | `0`, no memory access |
+| `len > 256` using unsigned comparison | `-2` (`0xFFFFFFFE`) |
+| Invalid range or inaccessible page | `-3` (`0xFFFFFFFD`) |
+| Valid buffer | `len` |
+
+For nonzero lengths require `0x00400000 <= buf < 0xC0000000` first and then `len <= 0xC0000000 - buf`. The lower bound excludes the first 4 MiB of identity mapping. The upper bound is [PAGING_USER_END](../include/arch/i386/paging.h). Subtraction after checking the address avoids overflowing the range end. Every covered page requires P and U/S in both PDE and PTE and PS = 0 in the PDE. Read-only pages are valid. Complete all checks before the first output byte. Errors produce no output.
+
+Pass valid bytes in order to [vga_putchar](../src/drivers/video/vga.c), including zero bytes. The console handles control characters. Length is explicit and a percent sign has no formatting role. The result counts bytes, not cursor positions.
+
+#### Verification criteria
+
+With the Ring 3 test mappings, `(0xBFFFFFFF, 1)` should return `1` and `(0xBFFFFFFF, 2)` should return `-3`. With the second page absent, `(0x00400FFF, 2)` should return `-3` without partial output. The pair `(0xFFFFFFFF, 0)` returns `0` and `(0xFFFFFFFF, 257)` returns `-2`. An unknown number with the same arguments returns `-1`. Check registers and continued execution in Ring 3 for each outcome.
+
+<a id="syscall-entry"></a>
+
+### 15.3.2. Kernel entry through INT 0x80
+
+**Decision.** Houston uses `int 0x80` (bytes `CD 80`) for i386 protected mode. Vector 128 selects the common kernel entry and EAX selects an operation under the [Houston ABI](#syscall-abi). For example, `SYS_WRITE` takes `1` in EAX. Step 15.3.3 installs the gate.
+
+In the [IDT](../src/arch/i386/interrupts/idt.c), vectors 0–31 are reserved for CPU exceptions and 32–47 serve the PIC. The design assigns `IDT[128]` a 32-bit interrupt gate targeting a dedicated NASM entry point. The attribute byte `0xEE = 0x80 | (3 << 5) | 0x0E` specifies P = 1, DPL = 3, reserved bit 4 clear and type 14. Selector `0x08` references the kernel code segment with DPL = 0.
+
+For software INT the CPU requires CPL ≤ gate DPL. This permits calls from Ring 3 and the target segment determines the transition to Ring 0. The gate also admits Ring 0 callers. Dispatch must check saved CS before reading user ESP and SS, which exist only on a privilege change. Hardware IRQs bypass the gate DPL check. Software INT works with IF = 0, bypasses the PIC and requires no EOI.
+
+1. On entry from Ring 3 the CPU loads SS0:ESP0 from the TSS and saves old SS, ESP, EFLAGS, CS and the address following INT. The hardware frame occupies 20 bytes without an error code. Do not manually add 2 to saved EIP.
+2. An interrupt gate clears live IF after saving flags. A trap gate would leave live IF unchanged. For a short handler the design avoids nested maskable IRQs. Waiting for PIT ticks with IF clear would stall the handler.
+3. The stub adds a zero error code and vector 128, saves registers with PUSHAD and enters [interrupt_dispatch](../src/arch/i386/interrupts/idt_entry.asm) with the C handler address in EAX. The common path saves segments, loads kernel data segments and executes CLD. The C frame occupies 60 bytes excluding separate segment slots.
+4. The handler writes the result to `frame->eax`. After register restoration IRETD resumes Ring 3 with the original IF.
+
+**Pre-implementation check.** In QEMU at 64 MiB a dump of all 256 entries at `user_mode_enter` showed active vectors 0, 6, 13, 14 and 32–47. GDB command `x/8bx (char*)&idt+1024` showed eight zero bytes. In two separate runs at `thbreak *0x00400000`, replacing the first instruction with `set {unsigned short}0x00400000=0x20cd` or `set {unsigned short}0x00400000=0x80cd` triggered `#GP(0x102)` and `#GP(0x402)` respectively. At entry to `idt_stub_gp`, `x/6wx $esp` showed error code `(vector << 3) | 2` referencing the IDT and EIP = `0x00400000`. Once installed, the gate should allow `int 0x80` to return to `0x00400002` while `int 0x20` from Ring 3 should still raise #GP.
+
+<a id="syscall-dispatch"></a>
+
+### 15.3.3. Syscall dispatcher
+
+In both builds, `idt_init()` installs gate `0x80`. The `idt_stub_syscall` stub passes the common frame to `syscall_dispatch(struct interrupt_frame *frame)`. At step 15.3.3, before the first operation was registered, every number yielded `EAX = -1`. The dispatcher uses only the saved registers for routing and skips the optional ESP/SS fields, so the common frame suffices even for Ring 0 entry.
+
+Verified in QEMU with 64 MiB. The standard build reached `Houston>`. To repeat the test, run `make RING3_TESTS=1` and `qemu-system-i386 -m 64M -kernel build/ring3-tests/houston.elf`. After 11/11 protection checks and 1000/1000 IRQ0 returns, the test resumes Ring 3 at `int 0x80` with EAX = 0. The next `int 0x20` raises the expected `#GP(0x102)`. Its frame verifies EIP, CS, ESP, SS, the result, the other general-purpose registers and EFLAGS excluding RF. The final message is `INT 0x80 return and INT 0x20 denial: PASS`.
+
+<a id="sys-write"></a>
+
+### 15.3.4. Output via SYS_WRITE
+
+The [dispatcher](../src/arch/i386/interrupts/idt.c) checks the privilege level in saved CS. Only call 1 from Ring 3 reaches `sys_write(EBX, ECX)`. Other numbers and Ring 0 entry return `-1`. After the [ABI](#syscall-abi) length checks, the function calls [paging_user_readable](../src/arch/i386/memory/paging.c) for the entire nonempty range. The PDE U/S check complements the P and PS checks in `paging_get_table()`. Each PTE needs P and U/S. Write permission is unnecessary.
+
+Byte output starts only after successful validation. Mappings remain stable between validation and access under current kernel constraints. There is one CPU, IF is clear and the handler never switches tasks. Concurrent mapping changes would require protection against remapping during reads.
+
+QEMU with 64 MiB using the commands in [15.3.3](#syscall-dispatch) reported `Syscalls: 14/14`. The [test](../src/kernel/tests/ring3_test.c) repeats the INT pair for each test case. Errors and zero length must leave the cursor unchanged. Successful calls check the cursor and VGA bytes accounting for scrolling. Cases include the last stack byte, 256 bytes spanning both stack pages with a `%` and a zero byte, and `Hello from Ring 3!` from the read-only code page. All 11/11 protection checks and 1000/1000 IRQ0 returns passed. The standard build reached `Houston>`.
+
+<a id="stage15-acceptance"></a>
+
+### 15.4. Ring 3, TSS and syscall acceptance
+
+Stage 15 is complete. All six builds from [15.2.6](#ring3-regression) were repeated with `make -B` without warnings. Each ELF passed `readelf -h` (ELF32, Intel 80386) and `grub-file --is-x86-multiboot`. Each configuration had a separate ISO built by `grub-mkrescue` with `boot/grub.cfg`. All 18 GRUB 2 boots in QEMU at 32, 64 and 128 MiB passed. Thread tests used `-icount shift=8,sleep=off`.
+
+| Build | Result at each RAM size |
+|---|---|
+| Standard | The shell handled `help`, `ticks` twice, `mem`, `clear`, `bad` and `ticks`. The counter increased. The heap had one free block with 65528 payload bytes. |
+| `VMM_TESTS=1` | 9/9, frame leak 0, stack creation rollback 5/5 |
+| `HEAP_TESTS=1` | 13/13, frame leak 0 |
+| `THREAD_LIST_TESTS=1` | `[thread list] PASS` |
+| `THREAD_TESTS=1` | `[thread] PASS`, including preemption, Idle wakeup and thread reclamation |
+| `RING3_TESTS=1` | 11/11 faults, both memory checks, 1000/1000 IRQ0 returns, 14/14 syscall cases, INT 0x20 denied |
+
+#### GDB checks at 64 MiB
+
+Only guest memory and registers changed in separate boots. In the test build, bytes `CD 80` replaced the first instruction at `0x00400000` in Ring 3. Registers were set to EAX = 1, EBX = `0xBFFFEFFF`, ECX = 2 and EFLAGS = `0x602`. The bytes `AB` straddled the stack page boundary.
+
+The GDT held code and data segments for both levels and a busy TSS with TR = `0x28`. IDT[128] had attributes `0xEE` and selector `0x08`. The CPU loaded SS0:ESP0 = `0x10:0x001659D0` from the TSS. At `idt_stub_syscall` entry ESP was `0x001659BC`. The command `x/5wx $esp` showed EIP = `0x00400002`, CS = `0x1B`, EFLAGS = `0x602`, ESP = `0xC0000000`, SS = `0x23`. Live flags were `0x402` after the CPU cleared IF. The stub cleared DF with CLD before C. IRETD restored user CS, SS, ESP and EFLAGS. Kernel stack addresses are specific to this build.
+
+1. The control run returned EAX = 2. Only `AB` appeared in VGA memory.
+2. Two other runs cleared only U/S at stub entry in the PDE at `0xFFFFFBFC` or the second page's PTE at `0xFFEFFFFC`. After reloading CR3 both calls returned `-3`. All 4000 VGA bytes stayed unchanged, including the first character position.
+3. In the standard build, replacing the start of `shell_run` with `CD 80` using the same arguments returned `-1` with unchanged VGA memory. At CPL = 0 the CPU saved 12 bytes without switching stacks. ESP was restored and EIP advanced by 2.
+
+These checks cover one built-in program and a shared address space. Isolation between separate processes is outside this stage.

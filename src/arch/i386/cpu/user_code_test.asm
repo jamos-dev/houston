@@ -68,6 +68,15 @@ user_test_resumed:
 user_test_return_hlt:
     hlt
     ud2
+global user_test_syscall, user_test_denied_int
+user_test_syscall:
+    int 0x80                ; The test driver supplies EAX, EBX and ECX.
+user_test_denied_int:
+    int 0x20                ; PIC gate must still reject Ring 3.
+    ud2
+global user_test_message
+user_test_message:
+    db 'Hello from Ring 3!'
 user_test_end:
 
 ; Kernel helper outside the copied user image.

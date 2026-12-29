@@ -4,7 +4,7 @@
 
 > **Goal** — Build a small, readable kernel in stages while studying x86 architecture, booting, memory, interrupts, drivers and core OS mechanisms.
 >
-> **Current status.** The basic VMM and its integration tests have been accepted. Structural refactoring R1–R6 is complete. Interrupt testing covers the current project requirements. The heap starts with one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. Each new task or subtask requires explicit user approval. Stage 14 is complete. The standard shell runs in Boot without preemption.
+> **Current status.** The basic VMM and its integration tests have been accepted. Structural refactoring R1–R6 is complete. Interrupt testing covers the current project requirements. The heap starts with one free 64 KiB block. `kmalloc()` uses the first suitable block and keeps a free remainder of at least 16 bytes when possible. `kfree()` makes a block available for reuse. Adjacent free blocks merge on release. Each new task or subtask requires explicit user approval. Stage 15 is complete. The standard shell runs in Boot without preemption.
 
 ## Accepted results and current sequence
 
@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 14 is complete. See [acceptance results](architecture.md) in section 14.3.4. Section 15.1 defines the [TSS layout](architecture.md#tss-layout) and adds its GDT descriptor. TR is loaded. User code and data descriptors are ready. VMM supports user pages. The first user stack is mapped. Section 15.1 is complete. Step 15.2.1 prepared the exception and IRQ handlers. Step 15.2.2 prepared the user code page. Step 15.2.3 verified execution in Ring 3 and #GP entry through the TSS. Step 15.2.4.1 passed six #GP checks. Step 15.2.4.2 verified five #PF faults and CR2. Step 15.2.4.3 passed memory integrity and negative tests. Step 15.2.5.1 received the first IRQ0 from Ring 3. Step 15.2.5.2 verified the TSS stack switch. Step 15.2.5.3 verified return from IRQ0 to Ring 3 and register preservation. Step 15.2.5.4 verified 1000 IRQ0 returns and memory integrity. Section 15.2 is complete. See the [regression results](architecture.md#ring3-regression). Next, define a minimal syscall ABI in 15.3.
+Stage 15 is complete. See [Ring 3, TSS and syscall acceptance](architecture.md#stage15-acceptance). The next step is to define the RAMFS file structure in 16.1.
 
 ---
 
@@ -713,21 +713,21 @@ Verification criteria
 
 ### 15.3. Syscalls
 
-- [ ] Define a minimal syscall ABI.
-- [ ] Choose a kernel entry mechanism compatible with the selected i386 model.
-- [ ] Implement dispatch.
-- [ ] Implement one output syscall or another minimal syscall.
-- [ ] Validate arguments and user-space pointers.
-- [ ] Treat user pointers as untrusted.
-- [ ] Handle unknown syscalls.
+- [x] 15.3.1. Define a [minimal syscall ABI](architecture.md#syscall-abi).
+- [x] 15.3.2. Choose an [i386 kernel entry mechanism](architecture.md#syscall-entry).
+- [x] 15.3.3. Implement syscall dispatch.
+- [x] 15.3.4. Implement output via `SYS_WRITE`.
+- [x] Validate arguments and user-space pointers.
+- [x] Treat user pointers as untrusted.
+- [x] Handle unknown syscalls.
 
 ### 15.4. Verification
 
-- [ ] Run a user-mode test.
-- [ ] Test the syscall.
-- [ ] Verify that forbidden operations trigger faults.
-- [ ] Check user-space boundaries.
-- [ ] Test return from a syscall.
+- [x] Run a user-mode test.
+- [x] Test the syscall.
+- [x] Verify that forbidden operations trigger faults.
+- [x] Check user-space boundaries.
+- [x] Test return from a syscall.
 
 **Acceptance criterion.** The kernel runs simple Ring 3 code and provides a minimal syscall interface.
 
@@ -849,7 +849,7 @@ Defer SMP, USB, a network stack and a GUI until each becomes a deliberate learni
 | M12 | Keyboard input (accepted) |
 | M13 | Kernel shell |
 | M14 | Kernel threads and scheduler |
-| M15 | Ring 3 and syscalls |
+| M15 | Ring 3 and syscalls (verified) |
 | M16 | RAMFS |
 | M17 | Disk and file system |
 | M18 | Basic educational OS complete |

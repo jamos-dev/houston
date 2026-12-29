@@ -21,6 +21,17 @@ global idt_load
 
 extern idt_handler
 
+; INT pushes no error code. Pass the saved user registers to C via cdecl.
+VECTOR_SYSCALL equ 0x80
+global idt_stub_syscall
+extern syscall_dispatch
+idt_stub_syscall:
+    push 0
+    push VECTOR_SYSCALL
+    pushad
+    mov eax, syscall_dispatch
+    jmp interrupt_dispatch
+
 ; Exceptions without error code from CPU
 idt_stub_de:
     push 0

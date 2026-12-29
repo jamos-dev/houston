@@ -15,7 +15,7 @@ Trace a kernel from its first instruction to its first page mappings. Start with
 - PIC and PIT initialization. QEMU checks covered timer IRQ0 delivery and masking on all 16 PIC lines. The standard build enables timer IRQ0 and keyboard IRQ1 (masks `0xFC/0xFF`). Memory tests keep `IF=0`.
 - Physical frame allocation based on the Multiboot memory map, virtual page mapping and unmapping, and explicit release of empty page tables.
 - Kernel threads with private stacks, Round Robin, PIT preemption, Idle and reclamation of terminated workers.
-- In `RING3_TESTS=1`, a built-in user program tests memory protection, privilege restrictions and 1000 IRQ0 returns through IRETD. See the [section 15.2 acceptance results](docs/architecture.md#ring3-regression).
+- In `RING3_TESTS=1`, a built-in user program tests memory protection, privilege restrictions and 1000 IRQ0 returns through IRETD. See the [stage 15 acceptance results](docs/architecture.md#stage15-acceptance).
 
 ## Architecture
 
@@ -80,7 +80,9 @@ Test `halt` last. The command `halt x` prints `Usage: halt`. Running `halt` prin
 
 ## Testing
 
-The Ring 3 test checks addition, the stack, six #GP faults and five #PF faults. The kernel resumes user code after the first ten faults. After the last one it checks memory, prints `[RING3 TEST] Memory integrity: PASS` and `[RING3 TEST] Passed: 11/11` and enables IRQ0 on return to Ring 3. Expect `[RING3 TEST] IRQ0 stack switch: PASS` and `[RING3 TEST] IRQ0 from Ring 3: PASS` on the first tick. After 1000 ticks (about 10 seconds at 100 Hz) user code triggers a final #GP with HLT. This check is separate from the 11 faults. Expect `[RING3 TEST] IRQ0 return to Ring 3: PASS`, `[RING3 TEST] IRQ0 memory integrity: PASS` and `[RING3 TEST] IRQ0 returns: 1000/1000`. The User RO message confirms page preparation only.
+The Ring 3 test checks addition, the stack, six #GP faults and five #PF faults. The kernel resumes user code after the first ten faults. After the last one it checks memory, prints `[RING3 TEST] Memory integrity: PASS` and `[RING3 TEST] Passed: 11/11` and enables IRQ0 on return to Ring 3. Expect `[RING3 TEST] IRQ0 stack switch: PASS` and `[RING3 TEST] IRQ0 from Ring 3: PASS` on the first tick. After 1000 ticks (about 10 seconds at 100 Hz) user code triggers a #GP with HLT. This check is separate from the 11 faults. Expect `[RING3 TEST] IRQ0 return to Ring 3: PASS`, `[RING3 TEST] IRQ0 memory integrity: PASS` and `[RING3 TEST] IRQ0 returns: 1000/1000`. The User RO message confirms page preparation only.
+
+The program then tests `INT 0x80`. After `Hello from Ring 3!` expect `[RING3 TEST] Syscalls: 14/14` and `[RING3 TEST] INT 0x80 return and INT 0x20 denial: PASS`.
 
 ```bash
 make -B RING3_TESTS=1

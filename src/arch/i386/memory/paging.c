@@ -10,6 +10,29 @@ extern char _boot_stack_pointer;
 static uint32_t page_directory_phys = PMM_INVALID_FRAME;
 static uint32_t first_page_table_phys = PMM_INVALID_FRAME;
 
+bool paging_user_readable(uint32_t address, uint32_t length)
+{
+    if (!length || address < PAGING_USER_START || address >= PAGING_USER_END ||
+        length > PAGING_USER_END - address) {
+        return false;
+    }
+
+    const uint32_t end = address + length;
+    const uint32_t required = PAGING_PRESENT | PAGING_USER;
+    for (uint32_t page = paging_entry_address(address); page < end; page += PAGING_PAGE_SIZE) {
+        uint32_t index = paging_directory_index(page);
+        if (!(paging_get_directory()->entries[index] & PAGING_USER)) {
+            return false;
+        }
+        /* paging_get_table rejects absent PDEs and large pages. */
+        volatile page_table_t *table = paging_get_table(index);
+        if (!table || (table->entries[paging_table_index(page)] & required) != required) {
+            return false;
+        }
+    }
+    return true;
+}
+
 volatile page_table_t *paging_create_table(uint32_t directory_index, bool user)
 {
     if (directory_index == 0 || directory_index >= PAGING_RECURSIVE_INDEX ||

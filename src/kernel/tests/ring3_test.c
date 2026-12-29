@@ -14,9 +14,10 @@
 #include "kernel/memory/heap.h"
 #include "kernel/memory/vmm.h"
 #include "lib/string.h"
+#include "drivers/video/vga.h"
 
 /* First page above the supervisor identity mapping. */
-#define USER_CODE_BASE 0x00400000u
+#define USER_CODE_BASE PAGING_USER_START
 
 /* NASM labels delimit the complete position-independent image in .rodata. */
 extern const uint8_t user_test_start[], user_test_hlt[], user_test_end[];
@@ -24,6 +25,7 @@ extern const uint8_t user_test_cli[], user_test_sti[], user_test_cr3[];
 extern const uint8_t user_test_in[], user_test_load_dx[], user_test_ds[];
 extern const uint8_t user_test_kernel_read[], user_test_heap_write[], user_test_code_write[];
 extern const uint8_t user_test_guard_write[], user_test_directory_read[];
+extern const uint8_t user_test_message[], user_test_syscall[], user_test_denied_int[];
 extern const uint8_t user_test_wait_irq[], user_test_resumed[], user_test_return_hlt[];
 extern uint32_t ring3_test_read_ss(void);
 extern char _boot_stack_pointer, _kernel_start, _kernel_end;
@@ -66,7 +68,7 @@ static uint32_t current_test;
 #define IRQ0_COUNT 1000u
 static uint32_t ticks_before_irq;
 static uint32_t irq_count;
-static enum { TEST_FAULTS, WAIT_IRQ, WAIT_RETURN } phase;
+static enum { TEST_FAULTS, WAIT_IRQ, WAIT_RETURN, WAIT_SYSCALL } phase;
 static struct interrupt_frame expected_context;
 /* SS:[ESP-8] in the user image. The top word still holds the arithmetic result. */
 static volatile uint32_t *const loop_target =
@@ -311,6 +313,71 @@ static bool returned_context_intact(const struct user_interrupt_frame *user)
     return true;
 }
 
+/* Use the public ABI values independently of the dispatcher. */
+struct syscall_test {
+    uint32_t number, address, length;
+    int32_t result;
+};
+
+#define CROSS_BUFFER (USER_STACK_BOTTOM + PAGING_PAGE_SIZE - 128u)
+static struct syscall_test syscall_tests[] = {
+    {0, UINT32_MAX, 257, -1},
+    {UINT32_MAX, UINT32_MAX, 257, -1},
+    {1, UINT32_MAX, 0, 0},
+    {1, UINT32_MAX, 257, -2},
+    {1, USER_CODE_BASE, UINT32_MAX, -2},
+    {1, UINT32_MAX, 2, -3},
+    {1, (uintptr_t)&_kernel_start, 1, -3},
+    {1, HEAP_BASE, 1, -3},
+    {1, USER_STACK_GUARD, 1, -3},
+    {1, USER_CODE_BASE + PAGING_PAGE_SIZE - 1, 2, -3},
+    {1, USER_STACK_TOP - 1, 2, -3},
+    {1, USER_STACK_TOP - 1, 1, 1},
+    {1, CROSS_BUFFER, 256, 256},
+    /* The greeting is the last part of the read-only user image. */
+    {1, 0, 18, 18}
+};
+
+#define SYSCALL_COUNT (sizeof(syscall_tests) / sizeof(syscall_tests[0]))
+static unsigned syscall_index;
+static uint32_t cursor_before;
+
+static void start_syscall(struct interrupt_frame *frame)
+{
+    const struct syscall_test *test = &syscall_tests[syscall_index];
+    frame->eax = test->number;
+    frame->ebx = test->address;
+    frame->ecx = test->length;
+    frame->eip = user_address(user_test_syscall);
+    expected_context = *frame;
+    expected_context.eax = (uint32_t)test->result;
+    cursor_before = vga_get_cursor();
+}
+
+/* Test data contains no cursor control characters. Scrolling moves whole rows. */
+static bool output_matches(void)
+{
+    const struct syscall_test *test = &syscall_tests[syscall_index];
+    uint32_t cursor = vga_get_cursor();
+    if (test->result <= 0) {
+        return cursor == cursor_before;
+    }
+    uint32_t end = cursor_before + test->length;
+    while (end >= VGA_ROWS * VGA_COLS) {
+        end -= VGA_COLS;
+    }
+    if (cursor != end || cursor < test->length) {
+        return false;
+    }
+    const uint8_t *bytes = (const uint8_t *)(uintptr_t)test->address;
+    for (uint32_t i = 0; i < test->length; ++i) {
+        if ((uint8_t)VGA_VIDEO_MEM[cursor - test->length + i] != bytes[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool ring3_handle_fault(struct interrupt_frame *frame, uint32_t address)
 {
     const uint32_t count = sizeof(tests) / sizeof(tests[0]);
@@ -335,6 +402,32 @@ bool ring3_handle_fault(struct interrupt_frame *frame, uint32_t address)
         printk("[RING3 TEST] IRQ0 return to Ring 3: PASS\n");
         printk("[RING3 TEST] IRQ0 memory integrity: PASS\n");
         printk("[RING3 TEST] IRQ0 returns: %u/%u\n", irq_count, IRQ0_COUNT);
+        uint8_t *buffer = (uint8_t *)CROSS_BUFFER;
+        memset(buffer, '.', 256);
+        buffer[127] = '%';
+        buffer[128] = 0;
+        *(uint8_t *)(USER_STACK_TOP - 1) = '!';
+        syscall_tests[SYSCALL_COUNT - 1].address = user_address(user_test_message);
+        phase = WAIT_SYSCALL;
+        start_syscall(frame);
+        return true;
+    }
+    if (phase == WAIT_SYSCALL) {
+        /* #GP identifies the denied IDT entry by index and the IDT bit. */
+        if (frame->vector != IDT_VECTOR_GENERAL_PROTECT ||
+            frame->err != ((PIC_VECTOR_SHIFT << 3) | 2u) ||
+            frame->eip != user_address(user_test_denied_int) ||
+            user->user_esp != USER_STACK_TOP || (user->user_ss & 0xFFFFu) != GDT_USER_DATA_SELECTOR ||
+            !registers_intact(frame) || !output_matches()) {
+            printk("[RING3 TEST] FAIL: syscall case %u, EAX=0x%08x\n", syscall_index + 1, frame->eax);
+            return false;
+        }
+        if (++syscall_index < SYSCALL_COUNT) {
+            start_syscall(frame);
+            return true;
+        }
+        printk("\n[RING3 TEST] Syscalls: %u/%u\n", syscall_index, (unsigned)SYSCALL_COUNT);
+        printk("[RING3 TEST] INT 0x80 return and INT 0x20 denial: PASS\n");
         cpu_halt();
         return false;
     }

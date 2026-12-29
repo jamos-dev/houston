@@ -65,6 +65,9 @@ static inline uint32_t interrupt_frame_cpl(const struct interrupt_frame *frame)
 #define IDT_INT_GATE_RING0    0x8E  /* Interrupt gate, Ring 0 */
 #define IDT_TRAP_GATE_RING0   0x8F  /* Trap gate, Ring 0 */
 
+#define IDT_INT_GATE_RING3    0xEE  /* Present 32-bit interrupt gate, DPL 3 */
+#define IDT_VECTOR_SYSCALL    0x80
+
 #define IDT_ENTRIES 256
 #define GDT_CODE_SELECTOR     0x08
 #define LOW16_MASK            0xFFFF
