@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document covers the kernel through 15.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through 16.1.4.6. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -170,7 +170,7 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
 7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
-8. All builds call `heap_init()`, `user_stack_init()` and `thread_init()` in order and halt on failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0 and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+8. All builds call `heap_init()`, `user_stack_init()` and `thread_init()` in order and halt on failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `ramfs_init()` before `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0 and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
 ### Shell line buffer (13.1.1)
 
@@ -512,6 +512,7 @@ The [Makefile](../Makefile) uses GNU Make, i686-elf-gcc, NASM and i686-elf-ld. E
 | Command | Objects | ELF |
 |---|---|---|
 | `make iso` | `build/obj/` | `build/houston.elf` |
+| `make iso RAMFS_TESTS=1` | `build/ramfs-tests/obj/` | `build/ramfs-tests/houston.elf` |
 | `make iso RING3_TESTS=1` | `build/ring3-tests/obj/` | `build/ring3-tests/houston.elf` |
 | `make iso VMM_TESTS=1` | `build/vmm-tests/obj/` | `build/vmm-tests/houston.elf` |
 | `make iso HEAP_TESTS=1` | `build/heap-tests/obj/` | `build/heap-tests/houston.elf` |
@@ -1289,3 +1290,160 @@ The GDT held code and data segments for both levels and a busy TSS with TR = `0x
 3. In the standard build, replacing the start of `shell_run` with `CD 80` using the same arguments returned `-1` with unchanged VGA memory. At CPL = 0 the CPU saved 12 bytes without switching stacks. ESP was restored and EIP advanced by 2.
 
 These checks cover one built-in program and a shared address space. Isolation between separate processes is outside this stage.
+
+## 16. RAMFS
+
+<a id="ramfs-file"></a>
+
+### 16.1.1. File structure
+
+[ramfs.h](../include/kernel/ramfs.h) defines `struct ramfs_file`. On i386 it occupies 44 bytes excluding the file contents.
+
+| Field | Byte offset | Bytes | Purpose |
+|---|---:|---:|---|
+| `name` | 0 | 32 | Up to 31 name bytes (`RAMFS_NAME_MAX`) and a trailing NUL |
+| `data` | 32 | 4 | Pointer to the buffer owned by the file |
+| `size` | 36 | 4 | Number of bytes of file contents |
+| `capacity` | 40 | 4 | Allocated buffer size in bytes |
+
+A new empty file needs no buffer:
+
+```c
+struct ramfs_file file = { .name = "hello.txt" };
+```
+
+C initializes the remaining fields to `data = NULL` and `size = capacity = 0`. The invariant is `size <= capacity`. The pointer `data` is `NULL` exactly when `capacity == 0`. The first `size` bytes hold the contents and may include zero bytes. For example, with `size = 5` and `capacity = 16`, the remaining 11 bytes are outside the file contents.
+
+This step defines only the structure. See [file creation](#ramfs-create-file). A separate compilation with `i686-elf-gcc -std=gnu99 -m32 -ffreestanding` verified the size and offsets using `_Static_assert`, `sizeof` and `offsetof`. After `make -B` the standard kernel reached `Houston>` in QEMU with 64 MiB.
+
+<a id="ramfs-dir"></a>
+
+### 16.1.2. Directory structure
+
+In [ramfs.h](../include/kernel/ramfs.h), `struct ramfs_dir` occupies 140 bytes on i386. A directory stores pointers to separate objects. The capacity of each directory is 16 files (`RAMFS_MAX_FILES`) and 8 subdirectories (`RAMFS_MAX_DIRS`).
+
+| Field | Byte offset | Bytes |
+|---|---:|---:|
+| `name` | 0 | 32 |
+| `parent` | 32 | 4 |
+| `files` | 36 | 64 |
+| `dirs` | 100 | 32 |
+| `file_count` | 132 | 4 |
+| `dir_count` | 136 | 4 |
+
+```c
+struct ramfs_dir root = { .name = "/" };
+```
+
+Only the root has `parent == NULL`. Each directory owns its immediate files and subdirectories. The non-owning `parent` link supports upward traversal. Each child belongs to one directory. Subdirectory links must be acyclic. Names are unique across all files and subdirectories in the same directory.
+
+The first `file_count` entries of `files` and the first `dir_count` entries of `dirs` hold valid pointers. All remaining entries are `NULL`. Each count is bounded by the capacity of its array. Future RAMFS operations must enforce these rules.
+
+A separate `i686-elf-gcc` test verified sizes and offsets with `_Static_assert`, `sizeof` and `offsetof`. For the global object above, `i686-elf-objcopy -O binary -j .data root.o root.bin` produced byte `0x2F` followed by 139 zero bytes. After `make -B` the kernel reached `Houston>` in QEMU with 64 MiB. See [root initialization](#ramfs-root).
+
+<a id="ramfs-limits"></a>
+
+### 16.1.3. RAMFS limits
+
+[ramfs.h](../include/kernel/ramfs.h) defines limits for future operations. See [name validation](#ramfs-name). See also [memory accounting](#ramfs-memory).
+
+**Names.** A name occupies 1 to 31 bytes (`RAMFS_NAME_MAX`) excluding the trailing NUL. Only ASCII `A-Z`, `a-z`, `0-9`, `_`, `-` and `.` are allowed. The names `.` and `..` are reserved. The name `.config` is valid. Comparisons are case-sensitive. Files and subdirectories share a namespace within each directory. Reject duplicates and invalid names without truncation.
+
+**Directories and paths.** Only the root has the name `/` and depth 0. Each directory holds up to 16 files and 8 subdirectories. A directory at depth 8 (`RAMFS_MAX_DEPTH`) may contain files but cannot have subdirectories. Each component of an absolute file path begins with a `/` separator. Eight directories and a file name take up to `(8 + 1) * (31 + 1) = 288` bytes (`RAMFS_PATH_MAX`). The string needs 289 bytes including the trailing NUL.
+
+**Files and memory.** File size is limited to 4096 bytes (`RAMFS_FILE_MAX_SIZE`). Matching the page size does not guarantee page alignment. The `RAMFS_MEMORY_LIMIT` budget is 32768 bytes with no advance reservation. Count all live RAMFS requests to the [heap](../include/kernel/memory/heap.h), including metadata, temporary allocations and the entire `capacity` of each buffer. For example, replacing a buffer counts both buffers until the old one is freed. Block headers and alignment consume additional heap space. Fragmentation or other heap users can cause `kmalloc()` to return `NULL` even within the budget.
+
+**Errors.** On a limit violation or allocation failure, report an error, release temporary resources and preserve the original contents, pointers and counters. Partially created objects must never appear in the directory.
+
+**Verification.** A separate compilation with `i686-elf-gcc` and `_Static_assert` verified the path size including NUL, overflow of the limit by one additional byte, the budget of half the 64 KiB heap and file and directory sizes (44 and 140 bytes). After `make -B` the kernel reached `Houston>` in QEMU with 64 MiB.
+
+<a id="ramfs-root"></a>
+
+### 16.1.4.1. RAMFS root initialization
+
+In the standard build [kernel_main](../src/kernel/core/main.c) calls `bool ramfs_init(void)` after `thread_init()` and before `keyboard_init()`. Failure halts boot. The [RAMFS tests](#ramfs-tests) link [ramfs.c](../src/kernel/ramfs.c) and initialize the root inside the suite.
+
+The root and readiness flag have static storage duration and reside in `.bss`. The loader zeroes this region when loading the ELF. The first call only needs to write `/` to `root.name[0]` and set the flag. The next byte is already zero, all pointers are `NULL` and both counts are zero. The first call returns `true`. Subsequent calls return `false` without changing state.
+
+The function `struct ramfs_dir *ramfs_get_root(void)` returns `NULL` before initialization and a stable root address afterwards. Never pass the root to `kfree()`. Its 140 bytes do not count against the RAMFS dynamic allocation budget.
+
+**Verification.** In QEMU with 64 MiB and GRUB 2, GDB verified the pre-initialization result, all 140 root bytes and preservation of the address and a marker in `name[31]` across a repeated call. Both 65536-byte heap snapshots matched. On a normal boot after `[RAMFS] Root directory ready`, the shell command `mem` reported 0 used and 65528 free payload bytes.
+
+<a id="ramfs-name"></a>
+
+### 16.1.4.2. RAMFS name validation
+
+The function [`bool ramfs_name_valid(const char *name)`](../src/kernel/ramfs.c) checks one component against the [RAMFS rules](#ramfs-limits). It returns `false` for `NULL`, an empty string, `.`, `..`, a forbidden character or no NUL within the first 32 bytes. Both `.config` and `...` are valid. A `/` is forbidden even at the start. The root is initialized separately. Path parsing and duplicate lookup are outside this check.
+
+The function works before RAMFS initialization, allocates no memory and leaves the string unchanged. The loop reads bytes as `unsigned char` through the first NUL, up to index `RAMFS_NAME_MAX` inclusive. The caller must guarantee that this range is readable. Never pass an unchecked Ring 3 pointer.
+
+**Verification.** GDB ran 530 checks in QEMU at 64 MiB before executing `ramfs_init()`. The 18 basic cases were supplemented with all 256 byte values individually and between the letters `a` and `b`. An embedded NUL terminates the name, so it yields the valid name `a` in the second set. Buffers ended immediately before the unmapped page at `0x00400000`. The function accepted 31 letters followed by NUL and rejected 32 letters without NUL. All results matched expectations and the buffers stayed unchanged. Boot continued to `shell_run()`.
+
+<a id="ramfs-lookup"></a>
+
+### 16.1.4.3. RAMFS directory entry lookup
+
+The [interface](../include/kernel/ramfs.h) and [implementation](../src/kernel/ramfs.c) operate on one directory and one name. Lookup never follows the parent link or descends into child directories.
+
+```c
+struct ramfs_file *ramfs_find_file(const struct ramfs_dir *dir, const char *name);
+struct ramfs_dir *ramfs_find_dir(const struct ramfs_dir *dir, const char *name);
+bool ramfs_entry_exists(const struct ramfs_dir *dir, const char *name);
+```
+
+After [name validation](#ramfs-name), lookup scans the active portion of the corresponding array. The [strncmp implementation](../src/lib/string.c) compares up to 32 bytes including the terminator and respects case. Thus `file`, `file.txt` and `File` are distinct. The directory retains ownership of the returned object. Lookup assumes the [directory invariants](#ramfs-dir), including correct counts and valid pointers.
+
+The function `ramfs_entry_exists()` searches files first. If no file matches, it searches subdirectories. This takes at most 16 + 8 = 24 name comparisons. For a null directory pointer, an invalid name or a missing entry, the lookup functions return `NULL` and the existence check returns `false`. Creation must validate the directory and name separately.
+
+**Verification.** GDB ran 47 cases for each of the three functions in QEMU at 64 MiB, yielding 141/141. Cases covered the empty root, every slot of a full directory, lookup inside a separate subdirectory, missing names, prefixes, case, lengths of 31 and 32 bytes and invalid arguments. Snapshots confirmed that the inputs, root and 65536 heap bytes remained unchanged. Boot continued to `shell_run()`.
+
+<a id="ramfs-memory"></a>
+
+### 16.1.4.4. RAMFS memory accounting
+
+The function [`size_t ramfs_memory_used(void)`](../include/kernel/ramfs.h) returns the sum of requested bytes for live RAMFS allocations. It excludes the static root, heap headers and alignment padding. The `memory_used` counter starts at zero. The 32768-byte budget reserves no space in advance.
+
+Both private functions in [ramfs.c](../src/kernel/ramfs.c) require IRQs disabled outside interrupt handlers under the [heap contract](../include/kernel/memory/heap.h). The `__attribute__((used))` attribute keeps `ramfs_free()` available to GDB until a file operation needs it.
+
+- `ramfs_alloc(size_t size)` returns `NULL` for zero size, an over-limit counter or a request exceeding the remaining `RAMFS_MEMORY_LIMIT - memory_used`. Checking before addition prevents overflow. Only a successful `kmalloc()` increases the counter.
+- `ramfs_free(void *ptr, size_t size)` ignores `NULL`, zero size and sizes exceeding current usage. Otherwise it calls `kfree()` and subtracts the original request size. Pass `capacity` for a buffer. The caller must provide a live RAMFS pointer and the exact size. Since `kfree()` returns no status, an incorrect size within the counter or a rejected free can invalidate accounting.
+
+**Verification.** GDB in QEMU at 64 MiB before `keyboard_init()` with IF = 0 checked sizes 0, 1, 32768, 32769 and `SIZE_MAX`, subtraction underflow protection and rejection with an over-limit counter. A 1-byte request used 8 bytes of heap payload. Requests of 44, 4096 and 140 bytes accounted for 4280 bytes. With the heap exhausted, a 1-byte request returned `NULL` with zero RAMFS usage. After 256 cycles the counter was zero and the heap had one free block with 65528 payload bytes. Boot continued to `shell_run()`.
+
+<a id="ramfs-create-file"></a>
+
+### 16.1.4.5. Empty file creation
+
+The [interface](../include/kernel/ramfs.h) and [implementation](../src/kernel/ramfs.c) take a live directory and one readable name. Call with IF = 0 outside interrupt handlers.
+
+```c
+enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name);
+```
+
+| Result in check order | Condition |
+|---|---|
+| `RAMFS_ERR_INVALID_ARGUMENT` | RAMFS is uninitialized or either argument is `NULL` |
+| `RAMFS_ERR_INVALID_NAME` | The [name rules](#ramfs-name) are violated |
+| `RAMFS_ERR_EXISTS` | A file or subdirectory owns the name, even in a full directory |
+| `RAMFS_ERR_DIR_FULL` | All 16 file slots are occupied |
+| `RAMFS_ERR_NO_MEMORY` | The RAMFS budget or heap cannot satisfy the request |
+| `RAMFS_OK` | The directory now contains the file |
+
+After allocating 44 bytes the function zeroes the fields and copies the validated name including its terminator. The empty file has `data = NULL` and `size = capacity = 0`. Only after initialization does the function store the pointer in `files[file_count]` and increment the count. The directory takes ownership. Allocation failure leaves nothing to release.
+
+**Verification.** GDB in QEMU at 64 MiB verified 31 cases. The 16 files included `hello.txt`, `HELLO.txt` and a 31-byte name. Each creation checked all file fields and lookups. Usage reached 704 bytes. Across all 15 rejections, including a subdirectory conflict, a 17th file and separate budget and heap exhaustion, the root, test data and full heap snapshots and the RAMFS counter remained unchanged.
+
+<a id="ramfs-tests"></a>
+
+### 16.1.4.6. File creation integration tests
+
+Run `make run RAMFS_TESTS=1` to boot a separate build through GRUB 2. After `thread_init()` with IF = 0, [ramfs_run_tests()](../src/kernel/tests/ramfs_test.c) calls `ramfs_init()` itself. The kernel halts when the suite returns. The first failure reports the group number, source line and condition. This build skips the keyboard and shell.
+
+Groups 1–5 check initialization, the root, name rules and boundaries, and empty directory lookup. Groups 6–11 check creation, metadata, duplicates, case sensitivity, a temporary subdirectory collision and invalid arguments. Groups 12–16 cover the budget, heap failure, directory capacity, object integrity and rejection of repeated initialization.
+
+- The test calls `ramfs_test_alloc()` to consume the remaining budget. Creation returns `RAMFS_ERR_NO_MEMORY` without calling `kmalloc()`. Then `ramfs_test_free()` releases the temporary buffer.
+- The GNU ld option `--wrap=kmalloc` routes requests to `__wrap_kmalloc()`. With budget available the test rejects one request. Other requests go to `__real_kmalloc()`. The next creation attempt with the same name succeeds. The standard ELF contains neither the wrapper nor the test interfaces.
+
+**16.1.4 acceptance.** QEMU boots through GRUB 2 at 32, 64 and 128 MiB reported `Passed: 16/16`, `Frame leak: 0` and `SUCCESS`. The root holds 16 files until the kernel halts. RAMFS accounts for 704 bytes (16 × 44), while aligned heap payload occupies 768 bytes (16 × 48). Testing full reclamation awaits deletion support. In a separate 64 MiB run, GDB command `set *(unsigned char*)&fail_next=1` at entry to `ramfs_run_tests` produced the expected `FAIL group 6` and a halt without `SUCCESS`.
+
+All seven builds passed `grub-file --is-x86-multiboot`. Make rejected each of the five combinations of RAMFS with another test configuration. In the standard build at 64 MiB the shell command `mem` reported 0 used and 65528 free payload bytes.

@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 15 is complete. See [Ring 3, TSS and syscall acceptance](architecture.md#stage15-acceptance). The next step is to define the RAMFS file structure in 16.1.
+Stage 15 is complete. See [Ring 3, TSS and syscall acceptance](architecture.md#stage15-acceptance). Step 16.1.1 defines the [RAMFS file structure](architecture.md#ramfs-file). Step 16.1.2 defines the [directory structure](architecture.md#ramfs-dir). Step 16.1.3 defines [RAMFS limits](architecture.md#ramfs-limits). Step 16.1.4.1 initializes the [RAMFS root](architecture.md#ramfs-root). Step 16.1.4.2 implements [name validation](architecture.md#ramfs-name). Step 16.1.4.3 implements [directory entry lookup](architecture.md#ramfs-lookup). Step 16.1.4.4 implements [RAMFS memory accounting](architecture.md#ramfs-memory). Step 16.1.4.5 implements [empty file creation](architecture.md#ramfs-create-file). Step 16.1.4.6 completes [file creation verification](architecture.md#ramfs-tests). File reading comes next.
 
 ---
 
@@ -737,10 +737,16 @@ Verification criteria
 
 ### 16.1. RAMFS
 
-- [ ] Define a simple file structure.
-- [ ] Define a directory structure.
-- [ ] Define RAMFS limits.
-- [ ] Implement file creation.
+- [x] 16.1.1. Define a simple file structure.
+- [x] 16.1.2. Define a directory structure.
+- [x] 16.1.3. Define RAMFS limits.
+- [x] 16.1.4. Implement file creation.
+  - [x] 16.1.4.1. Initialize RAMFS and the root directory.
+  - [x] 16.1.4.2. Validate names.
+  - [x] 16.1.4.3. Look up a directory entry.
+  - [x] 16.1.4.4. Allocate memory within the budget.
+  - [x] 16.1.4.5. Implement empty file creation.
+  - [x] 16.1.4.6. Run file creation integration tests.
 - [ ] Implement reading.
 - [ ] Implement writing.
 - [ ] Implement deletion.

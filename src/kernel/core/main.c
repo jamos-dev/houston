@@ -15,7 +15,9 @@
 #include "kernel/memory/user_stack.h"
 #include "kernel/thread.h"
 #include "arch/i386/paging.h"
-#ifdef RING3_TESTS
+#ifdef RAMFS_TESTS
+#include "kernel/tests/ramfs_test.h"
+#elif defined(RING3_TESTS)
 #include "kernel/tests/ring3_test.h"
 #elif defined(VMM_TESTS)
 #include "kernel/tests/vmm_test.h"
@@ -28,6 +30,7 @@
 #include "kernel/tests/heap_test.h"
 #else
 #include "drivers/input/keyboard.h"
+#include "kernel/ramfs.h"
 #include "kernel/shell/shell.h"
 #endif
 
@@ -102,13 +105,21 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     }
 #endif
 
-#ifdef RING3_TESTS
+#ifdef RAMFS_TESTS
+    ramfs_run_tests();
+#elif defined(RING3_TESTS)
     ring3_run_tests();
 #elif defined(THREAD_TESTS)
     thread_run_tests();
 #elif defined(THREAD_LIST_TESTS)
     thread_list_run_tests();
 #elif !defined(VMM_TESTS) && !defined(HEAP_TESTS)
+    if (!ramfs_init()) {
+        printk("FATAL: RAMFS initialization failed\n");
+        cpu_halt();
+    }
+    printk("[RAMFS] Root directory ready\n");
+
     if (!keyboard_init()) {
         printk("FATAL: Keyboard initialization failed\n");
         cpu_halt();

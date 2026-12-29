@@ -58,12 +58,18 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 
 # Object files
 OBJ_DIR := build/obj
-TEST_MODES := $(THREAD_TESTS) $(THREAD_LIST_TESTS) $(HEAP_TESTS) $(VMM_TESTS) $(RING3_TESTS)
+TEST_MODES := $(THREAD_TESTS) $(THREAD_LIST_TESTS) $(HEAP_TESTS) $(VMM_TESTS) $(RING3_TESTS) $(RAMFS_TESTS)
 ifneq ($(word 2,$(filter 1,$(TEST_MODES))),)
 $(error Select only one test configuration)
 endif
 
-ifeq ($(RING3_TESTS),1)
+ifeq ($(RAMFS_TESTS),1)
+CFLAGS += -DRAMFS_TESTS
+C_SRCS += $(KERNEL_DIR)/ramfs.c $(KERNEL_DIR)/tests/ramfs_test.c
+TEST_LDFLAGS := --wrap=kmalloc
+OBJ_DIR := build/ramfs-tests/obj
+KERNEL_ELF := build/ramfs-tests/houston.elf
+else ifeq ($(RING3_TESTS),1)
 CFLAGS += -DRING3_TESTS
 ASM_SRCS += $(ARCH_DIR)/cpu/user_code_test.asm $(ARCH_DIR)/cpu/user_mode.asm
 C_SRCS += $(KERNEL_DIR)/tests/ring3_test.c
@@ -92,6 +98,7 @@ TEST_LDFLAGS := --wrap=pmm_alloc_frame --wrap=vmm_map_page
 OBJ_DIR := build/vmm-tests/obj
 KERNEL_ELF := build/vmm-tests/houston.elf
 else
+C_SRCS += $(KERNEL_DIR)/ramfs.c
 C_SRCS += $(DRIVER_DIR)/input/keyboard.c
 C_SRCS += $(KERNEL_DIR)/shell/shell.c
 endif

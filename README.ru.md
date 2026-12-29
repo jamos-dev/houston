@@ -89,6 +89,14 @@ make -B RING3_TESTS=1
 qemu-system-i386 -m 64 -kernel build/ring3-tests/houston.elf
 ```
 
+Запусти [тесты создания файлов RAMFS](docs/ru/architecture.md#ramfs-tests) через GRUB 2. Выбирай только одну тестовую конфигурацию.
+
+```bash
+make run RAMFS_TESTS=1
+```
+
+Ожидаются `[RAMFS TEST] Passed: 16/16` и `[RAMFS TEST] SUCCESS`. Ядро останавливается без запуска Shell. В корне остаются 16 пустых файлов (704 байта бюджета RAMFS).
+
 Запусти интеграционные тесты менеджера виртуальной памяти (VMM) в QEMU.
 
 ```bash
