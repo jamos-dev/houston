@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document covers the kernel through 16.1.4.6. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through 16.1.6.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -1403,7 +1403,7 @@ The function `ramfs_entry_exists()` searches files first. If no file matches, it
 
 The function [`size_t ramfs_memory_used(void)`](../include/kernel/ramfs.h) returns the sum of requested bytes for live RAMFS allocations. It excludes the static root, heap headers and alignment padding. The `memory_used` counter starts at zero. The 32768-byte budget reserves no space in advance.
 
-Both private functions in [ramfs.c](../src/kernel/ramfs.c) require IRQs disabled outside interrupt handlers under the [heap contract](../include/kernel/memory/heap.h). The `__attribute__((used))` attribute keeps `ramfs_free()` available to GDB until a file operation needs it.
+Both private functions in [ramfs.c](../src/kernel/ramfs.c) require IRQs disabled outside interrupt handlers under the [heap contract](../include/kernel/memory/heap.h).
 
 - `ramfs_alloc(size_t size)` returns `NULL` for zero size, an over-limit counter or a request exceeding the remaining `RAMFS_MEMORY_LIMIT - memory_used`. Checking before addition prevents overflow. Only a successful `kmalloc()` increases the counter.
 - `ramfs_free(void *ptr, size_t size)` ignores `NULL`, zero size and sizes exceeding current usage. Otherwise it calls `kfree()` and subtracts the original request size. Pass `capacity` for a buffer. The caller must provide a live RAMFS pointer and the exact size. Since `kfree()` returns no status, an incorrect size within the counter or a rejected free can invalidate accounting.
@@ -1447,3 +1447,90 @@ Groups 1–5 check initialization, the root, name rules and boundaries, and empt
 **16.1.4 acceptance.** QEMU boots through GRUB 2 at 32, 64 and 128 MiB reported `Passed: 16/16`, `Frame leak: 0` and `SUCCESS`. The root holds 16 files until the kernel halts. RAMFS accounts for 704 bytes (16 × 44), while aligned heap payload occupies 768 bytes (16 × 48). Testing full reclamation awaits deletion support. In a separate 64 MiB run, GDB command `set *(unsigned char*)&fail_next=1` at entry to `ramfs_run_tests` produced the expected `FAIL group 6` and a halt without `SUCCESS`.
 
 All seven builds passed `grub-file --is-x86-multiboot`. Make rejected each of the five combinations of RAMFS with another test configuration. In the standard build at 64 MiB the shell command `mem` reported 0 used and 65528 free payload bytes.
+
+<a id="ramfs-read"></a>
+
+### 16.1.5. Reading a RAMFS file
+
+The [declaration](../include/kernel/ramfs.h) and [implementation](../src/kernel/ramfs.c) use an explicit byte offset from the beginning of the file. The file stores no read cursor.
+
+```c
+enum ramfs_result ramfs_read_file(const struct ramfs_file *file, size_t offset,
+                                 void *buffer, size_t count, size_t *bytes_read);
+```
+
+- If `bytes_read == NULL`, the function returns `RAMFS_ERR_INVALID_ARGUMENT`. Otherwise it first clears `*bytes_read`. A missing file or `buffer == NULL` for a nonzero request gives the same error, even at EOF.
+- For valid arguments, `count == 0` or `offset >= file->size` yields `RAMFS_OK` with zero bytes read. This also handles an empty file without a buffer.
+- Otherwise `memcpy()` copies `min(count, file->size - offset)` bytes. Subtraction follows the offset check. The sum `offset + count` could overflow. The function stores the actual length in `*bytes_read` and returns `RAMFS_OK`. Embedded zeros are copied and no terminator is appended.
+
+The kernel caller must keep the file stable and its data readable. The destination must hold the copied bytes. The destination and result counter must be writable and disjoint from each other, the metadata and the file buffer. This function does not validate Ring 3 pointers.
+
+**Verification.** [Groups 17–21](../src/kernel/tests/ramfs_test.c) use an empty root file and a separate sample containing 5 data bytes in a 7-byte buffer. At offset 3 a request for `SIZE_MAX` returned 2 bytes. Checks covered EOF, invalid arguments, zero length, full and partial reads with `0x00` and `0xFF`, guard bytes, source integrity and absence of allocations. QEMU boots through GRUB 2 at 32, 64 and 128 MiB reported `Passed: 21/21`, `Memory used: 704 bytes` and `Frame leak: 0`. The standard build reached `Houston>` at 64 MiB.
+
+<a id="ramfs-write"></a>
+
+### 16.1.6.1. RAMFS file write contract
+
+[ramfs.h](../include/kernel/ramfs.h) declares the interface. See the [implementation and verification](#ramfs-write-data) in 16.1.6.3.
+
+```c
+enum ramfs_result ramfs_write_file(struct ramfs_file *file, size_t offset,
+                                  const void *buffer, size_t count, size_t *bytes_written);
+```
+
+Kernel callers run with IF = 0 outside interrupt handlers. The file must be live. The source must be readable and the result counter writable. They must be disjoint from each other, the metadata and the file buffer.
+
+**Validation order**
+
+1. If `bytes_written` is present, set `*bytes_written = 0`. If `file` or `bytes_written` is `NULL`, or the source is `NULL` for a nonzero length, return `RAMFS_ERR_INVALID_ARGUMENT`.
+2. For `count == 0`, return `RAMFS_OK` without changing the file at any offset, including `SIZE_MAX`.
+3. For nonzero writes check `offset > RAMFS_FILE_MAX_SIZE` first, then `count > RAMFS_FILE_MAX_SIZE - offset`. If either holds, return `RAMFS_ERR_FILE_TOO_LARGE`. Compute `end = offset + count` only after these checks. One byte at offset 4095 fits, while one byte at offset 4096 exceeds the limit.
+4. If `end > capacity`, grow the buffer. Return `RAMFS_ERR_NO_MEMORY` on insufficient budget or heap allocation failure.
+
+**Buffer growth.** An empty file starts without a buffer. For the first nonzero write start at 16 bytes (`RAMFS_INITIAL_CAPACITY`) and double until the required capacity is reached, up to 4096 bytes. For later growth start at the current capacity. Reuse a sufficient buffer. To replace it, allocate the new buffer first, copy the first `size` bytes of existing contents, update the pointer and capacity, then free the old buffer using its original capacity. Both buffers count against the [RAMFS budget](#ramfs-memory) until release.
+
+**Result.** An overwrite preserves bytes outside the written range. Writing at EOF appends data. Writing beyond EOF fills the gap with zeros. For example, writing `XY` at offset 6 in `ABC` produces 8 bytes `41 42 43 00 00 00 58 59`. After a nonzero write the new size is `max(old_size, end)`. Neither size nor capacity shrinks. Success means `RAMFS_OK` and `*bytes_written = count`. On error the contents, size, capacity, pointer and RAMFS usage remain unchanged. Partial writes are unsupported.
+
+**Contract verification.** The cross-compiler checked the signature, error codes, structure sizes and 8 capacity doublings. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and the test build passed 21/21 creation and read groups. See the [write tests](#ramfs-write-tests) in 16.1.6.4.
+
+<a id="ramfs-growth"></a>
+
+### 16.1.6.2. File buffer growth
+
+The private [ramfs_ensure_capacity](../src/kernel/ramfs.c) helper implements the [growth rules](#ramfs-write).
+
+```c
+static enum ramfs_result ramfs_ensure_capacity(struct ramfs_file *file, size_t required);
+```
+
+The caller supplies a live file and the required total capacity in bytes with IF = 0 outside interrupt handlers. A `NULL` file returns `RAMFS_ERR_INVALID_ARGUMENT`. Requests above 4096 bytes return `RAMFS_ERR_FILE_TOO_LARGE`. Sufficient capacity returns `RAMFS_OK` without changing the pointer or calling the heap.
+
+Growth starts at the current capacity or 16 bytes for the first buffer. Before doubling, the helper checks half the limit. If doubling would exceed the limit, it selects the limit itself. It calls `ramfs_alloc()` once for the final capacity. Failure returns `RAMFS_ERR_NO_MEMORY` and preserves the old buffer. On success a nonempty file copies its first `size` bytes before updating `data` and `capacity`. The helper releases the old buffer through `ramfs_free()` with the original capacity. File size stays unchanged. Spare capacity beyond EOF remains uninitialized. Zero-filling gaps belongs to step 16.1.6.3.
+
+**Verification.** GDB in QEMU through GRUB 2 at 64 MiB verified every growth step from 16 to 4096 bytes, binary data preservation and requests of 0, 4097 and `SIZE_MAX`. Growth from 16 to 32 bytes failed with only 16 budget bytes left. A separate check exhausted the heap. Both failures preserved the heap snapshot and RAMFS counter. After 32 cycles requesting 100 and 4095 bytes and releasing the test objects, one free block remained with 65528 payload bytes. Existing creation and read tests passed 21/21. See the [write tests](#ramfs-write-tests) in 16.1.6.4.
+
+<a id="ramfs-write-data"></a>
+
+### 16.1.6.3. Writing file data
+
+The [ramfs_write_file](../src/kernel/ramfs.c) function implements the [write contract](#ramfs-write). After checking arguments and bounds it calls `ramfs_ensure_capacity(file, end)` before changing the first byte. This preserves existing contents on allocation failure even when a write starts inside the file and extends past EOF.
+
+When `offset > file->size`, `memset()` clears the gap from the old EOF to the write offset. Then `memcpy()` copies exactly `count` bytes. The size increases only when `end > file->size`. The operation returns `RAMFS_OK` and stores the actual byte count in `*bytes_written`.
+
+**GDB verification.** The standard build booted through GRUB 2 in QEMU at 64 MiB. A root file was created before `keyboard_init()` with IF = 0. Each successful nonzero write was checked through `ramfs_read_file()`. Cases covered initial creation of contents, append, overwrite preserving the suffix, binary data, gaps with and without growth, sizes 16, 17 and 4096 bytes, and writing the last byte at offset 4095. Spare capacity was filled with `0xA5` before the gap test without growth.
+
+A zero-length write at offset `SIZE_MAX` left the file unchanged. Checks covered invalid arguments, oversized writes and addition overflow. With size and capacity both 16 bytes, writing 2 bytes at offset 15 required growth. Insufficient budget and separate heap exhaustion each returned `RAMFS_ERR_NO_MEMORY` with 0 bytes written. Root and full heap snapshots and RAMFS usage matched before and after each rejection. The full file accounted for 4140 RAMFS bytes (44 + 4096). Standard boot reached `Houston>`, and existing creation and read tests passed 21/21. See the [write tests](#ramfs-write-tests) in 16.1.6.4.
+
+<a id="ramfs-write-tests"></a>
+
+### 16.1.6.4. Write and read integration tests
+
+Run `make run RAMFS_TESTS=1` for all [36 groups](../src/kernel/tests/ramfs_test.c). After creating 16 files and testing reads independently, `test_writes()` looks up two files through `ramfs_find_file()`. Two static 4096-byte arrays in the test build support data comparisons.
+
+- Groups 22–28 cover first write, append, overwrite with suffix preservation, binary data, zero length, gap filling and buffer reuse. Before writing past EOF the test fills spare capacity with `0xA5`. Reading back the gap must yield zeros.
+- Groups 29–31 grow the second file from 16 to 4096 bytes. At each step the test appends one byte past the previous boundary, then fills the remaining capacity. It checks the entire contents after each operation. Each step requires exactly one `kmalloc()` call. Checks include size, capacity, address, heap statistics, budget and free PMM frames.
+- Groups 32–36 cover invalid arguments, `SIZE_MAX`, oversized writes, two allocation failures and final directory integrity. Writing 2 bytes at offset 15 in the first file requires a new 32-byte buffer. With 16 budget bytes left the request fails before reaching the heap. With sufficient budget `__wrap_kmalloc()` rejects one request. Both failures return `RAMFS_ERR_NO_MEMORY` and 0 bytes written. Checks cover original data, pointer, size, capacity and RAMFS usage.
+
+**16.1.6 acceptance.** QEMU boots through GRUB 2 at 32, 64 and 128 MiB reported `Passed: 36/36`, `Frame leak: 0` and `SUCCESS`. The root retains 16 files. Two contain data and the other 14 are empty. RAMFS usage is 16 × 44 + 16 + 4096 = 4816 bytes. Aligned heap payload is 16 × 48 + 16 + 4096 = 4880 bytes. Testing full reclamation awaits deletion support.
+
+All seven builds passed `grub-file --is-x86-multiboot`. Inspection with `nm` confirmed that the standard ELF excludes RAMFS test functions, the wrapper and test buffers. At 64 MiB the heap passed 13/13, VMM 9/9 and stack creation rollback 5/5. The standard shell command `mem` reported 0 used and 65528 free payload bytes.

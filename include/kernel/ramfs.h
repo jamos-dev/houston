@@ -11,6 +11,7 @@
 #define RAMFS_MAX_FILES     16u /* Per directory. */
 #define RAMFS_MAX_DIRS       8u /* Per directory. */
 #define RAMFS_FILE_MAX_SIZE 4096u
+#define RAMFS_INITIAL_CAPACITY 16u /* First buffer, doubled as needed. */
 #define RAMFS_MAX_DEPTH      8u /* Root depth is zero. */
 
 /* One slash per component, including the final file name. */
@@ -25,7 +26,8 @@ enum ramfs_result {
     RAMFS_ERR_INVALID_NAME,
     RAMFS_ERR_EXISTS,
     RAMFS_ERR_DIR_FULL,
-    RAMFS_ERR_NO_MEMORY
+    RAMFS_ERR_NO_MEMORY,
+    RAMFS_ERR_FILE_TOO_LARGE
 };
 
 /* A new empty file needs only a name. The file owns its data buffer.
@@ -74,6 +76,20 @@ bool ramfs_entry_exists(const struct ramfs_dir *dir, const char *name);
 /* Create an empty file in a live directory after RAMFS initialization.
  * Call with IRQs disabled outside interrupt handlers. Errors leave dir intact. */
 enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name);
+
+/* Read up to count bytes from a valid, stable file. EOF is success with zero
+ * bytes. Provide writable, disjoint storage for the result and copied bytes,
+ * separate from the file. Only a zero count permits a NULL buffer. */
+enum ramfs_result ramfs_read_file(const struct ramfs_file *file, size_t offset,
+                                 void *buffer, size_t count, size_t *bytes_read);
+
+/* Write all count bytes or leave the file unchanged. Zero-fill gaps.
+ * A zero count permits a NULL buffer and leaves the file unchanged at any offset.
+ * On failure, report zero bytes when bytes_written is non-NULL.
+ * Call with IRQs disabled outside interrupt handlers. Keep the source,
+ * result counter and file storage disjoint. */
+enum ramfs_result ramfs_write_file(struct ramfs_file *file, size_t offset,
+                                  const void *buffer, size_t count, size_t *bytes_written);
 
 #ifdef RAMFS_TESTS
 /* Exercise the budget independently of the per-file size limit. */

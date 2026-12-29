@@ -26,9 +26,8 @@ static void *ramfs_alloc(size_t size)
     return ptr;
 }
 
-/* Keep this helper available to GDB until file operations need to free memory.
- * Pass the live allocation and its original request size, excluding padding. */
-static __attribute__((used)) void ramfs_free(void *ptr, size_t size)
+/* Pass the live allocation and its original request size, excluding padding. */
+static void ramfs_free(void *ptr, size_t size)
 {
     if (ptr == NULL || size == 0 || size > memory_used) {
         return;
@@ -36,6 +35,43 @@ static __attribute__((used)) void ramfs_free(void *ptr, size_t size)
 
     kfree(ptr);
     memory_used -= size;
+}
+
+static enum ramfs_result ramfs_ensure_capacity(struct ramfs_file *file, size_t required)
+{
+    if (file == NULL) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+    if (required > RAMFS_FILE_MAX_SIZE) {
+        return RAMFS_ERR_FILE_TOO_LARGE;
+    }
+    if (required <= file->capacity) {
+        return RAMFS_OK;
+    }
+
+    size_t capacity = file->capacity ? file->capacity : RAMFS_INITIAL_CAPACITY;
+    while (capacity < required) {
+        if (capacity > RAMFS_FILE_MAX_SIZE / 2) {
+            capacity = RAMFS_FILE_MAX_SIZE;
+            break;
+        }
+        capacity *= 2;
+    }
+
+    uint8_t *data = ramfs_alloc(capacity);
+    if (data == NULL) {
+        return RAMFS_ERR_NO_MEMORY;
+    }
+    if (file->size != 0) {
+        memcpy(data, file->data, file->size);
+    }
+
+    uint8_t *old_data = file->data;
+    size_t old_capacity = file->capacity;
+    file->data = data;
+    file->capacity = capacity;
+    ramfs_free(old_data, old_capacity);
+    return RAMFS_OK;
 }
 
 #ifdef RAMFS_TESTS
@@ -150,5 +186,62 @@ enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name)
     memcpy(file->name, name, strlen(name) + 1);
     dir->files[dir->file_count] = file;
     ++dir->file_count;
+    return RAMFS_OK;
+}
+
+enum ramfs_result ramfs_read_file(const struct ramfs_file *file, size_t offset,
+                                 void *buffer, size_t count, size_t *bytes_read)
+{
+    if (bytes_read == NULL) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+    *bytes_read = 0;
+    if (file == NULL || (buffer == NULL && count != 0)) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+    if (count == 0 || offset >= file->size) {
+        return RAMFS_OK;
+    }
+
+    /* Subtract only after checking offset. The sum offset + count may wrap. */
+    size_t available = file->size - offset;
+    size_t length = count < available ? count : available;
+    memcpy(buffer, file->data + offset, length);
+    *bytes_read = length;
+    return RAMFS_OK;
+}
+
+enum ramfs_result ramfs_write_file(struct ramfs_file *file, size_t offset,
+                                  const void *buffer, size_t count, size_t *bytes_written)
+{
+    if (bytes_written == NULL) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+    *bytes_written = 0;
+    if (file == NULL || (buffer == NULL && count != 0)) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+    if (count == 0) {
+        return RAMFS_OK;
+    }
+
+    /* Check both bounds before adding offset and count. */
+    if (offset > RAMFS_FILE_MAX_SIZE || count > RAMFS_FILE_MAX_SIZE - offset) {
+        return RAMFS_ERR_FILE_TOO_LARGE;
+    }
+    size_t end = offset + count;
+    enum ramfs_result result = ramfs_ensure_capacity(file, end);
+    if (result != RAMFS_OK) {
+        return result;
+    }
+
+    if (offset > file->size) {
+        memset(file->data + file->size, 0, offset - file->size);
+    }
+    memcpy(file->data + offset, buffer, count);
+    if (end > file->size) {
+        file->size = end;
+    }
+    *bytes_written = count;
     return RAMFS_OK;
 }

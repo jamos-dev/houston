@@ -76,6 +76,28 @@ static void pass(const char *name)
     printk("[RAMFS TEST] %u. %s: PASS\n", ++passed, name);
 }
 
+/* The last two bytes are spare capacity and must never reach the caller. */
+static const uint8_t sample[] = {'A', 0, 'B', 0xFF, 'C', 0x11, 0x22};
+
+static bool read_matches(const struct ramfs_file *file, size_t offset,
+                         size_t count, size_t expected)
+{
+    uint8_t output[sizeof(sample) + 2];
+    memset(output, 0xA5, sizeof(output));
+    size_t actual = SIZE_MAX;
+    if (ramfs_read_file(file, offset, output + 1, count, &actual) != RAMFS_OK ||
+        actual != expected || output[0] != 0xA5) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(output) - 1; ++i) {
+        uint8_t value = i < expected ? sample[offset + i] : 0xA5;
+        if (output[i + 1] != value) {
+            return false;
+        }
+    }
+    return true;
+}
+
 #define CHECK(condition) do { \
     if (!(condition)) { \
         printk("[RAMFS TEST] FAIL group %u, line %u: %s\n", \
@@ -83,6 +105,185 @@ static void pass(const char *name)
         return; \
     } \
 } while (0)
+
+/* Keep the maximum-size payload and readback off the boot stack. */
+static uint8_t write_buffer[RAMFS_FILE_MAX_SIZE];
+static uint8_t read_buffer[RAMFS_FILE_MAX_SIZE];
+
+static bool contents_match(const struct ramfs_file *file, const void *expected, size_t size)
+{
+    size_t actual = SIZE_MAX;
+    memset(read_buffer, 0xA5, sizeof(read_buffer));
+    if (file->size != size || size > file->capacity ||
+        ramfs_read_file(file, 0, read_buffer, sizeof(read_buffer), &actual) != RAMFS_OK ||
+        actual != size) {
+        return false;
+    }
+    const uint8_t *bytes = expected;
+    for (size_t i = 0; i < size; ++i) {
+        if (read_buffer[i] != bytes[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool write_all(struct ramfs_file *file, size_t offset, const void *data, size_t count)
+{
+    size_t written = SIZE_MAX;
+    return ramfs_write_file(file, offset, data, count, &written) == RAMFS_OK &&
+           written == count;
+}
+
+/* Failure cases target the first file, whose 16 bytes are all in use. */
+static bool rejected(struct ramfs_file *file, size_t offset, const void *data,
+                     size_t count, enum ramfs_result error)
+{
+    struct ramfs_file before = *file;
+    uint8_t original[16];
+    if (!before.data || before.size != sizeof(original) || before.capacity != sizeof(original)) {
+        return false;
+    }
+    memcpy(original, before.data, sizeof(original));
+    size_t usage = ramfs_memory_used();
+    size_t written = SIZE_MAX;
+    return ramfs_write_file(file, offset, data, count, &written) == error &&
+           written == 0 && file->data == before.data && file->capacity == before.capacity &&
+           !strncmp(file->name, before.name, sizeof(before.name)) &&
+           ramfs_memory_used() == usage && contents_match(file, original, before.size);
+}
+
+static bool write_memory_ok(size_t second_capacity)
+{
+    size_t buffers = 16 + second_capacity;
+    heap_stats_t stats;
+    return ramfs_memory_used() == RAMFS_MAX_FILES * sizeof(struct ramfs_file) + buffers &&
+           pmm_get_free_frames() == initial_frames && heap_get_stats(&stats) &&
+           stats.used_bytes == RAMFS_MAX_FILES * 48u + buffers &&
+           stats.block_count - stats.free_block_count == RAMFS_MAX_FILES + 2;
+}
+
+static void test_writes(struct ramfs_dir *root)
+{
+    struct ramfs_file *first = ramfs_find_file(root, names[0]);
+    struct ramfs_file *second = ramfs_find_file(root, names[1]);
+    CHECK(first && second && first != second);
+    CHECK(write_all(first, 0, "Hello", 5));
+    CHECK(first->capacity == 16 && contents_match(first, "Hello", 5));
+    pass("First write");
+
+    uint8_t *original = first->data;
+    unsigned calls = allocation_calls;
+    CHECK(write_all(first, 5, " World", 6));
+    CHECK(contents_match(first, "Hello World", 11));
+    pass("Append");
+
+    CHECK(write_all(first, 1, "XY", 2));
+    CHECK(contents_match(first, "HXYlo World", 11));
+    pass("Overwrite");
+
+    const uint8_t binary[] = {0, 0xFF};
+    CHECK(write_all(first, 0, binary, sizeof(binary)));
+    CHECK(contents_match(first, "\0\xFF" "Ylo World", 11));
+    pass("Binary write");
+
+    CHECK(write_all(first, SIZE_MAX, NULL, 0));
+    CHECK(write_all(second, 10, NULL, 0));
+    CHECK(!second->data && !second->size && !second->capacity);
+    CHECK(contents_match(first, "\0\xFF" "Ylo World", 11));
+    pass("Zero-length write");
+
+    /* Dirty spare bytes so the gap cannot pass by chance. */
+    memset(first->data + 11, 0xA5, 5);
+    CHECK(write_all(first, 14, "AB", 2));
+    const uint8_t expected[] = "\0\xFF" "Ylo World\0\0\0AB";
+    CHECK(contents_match(first, expected, 16));
+    pass("Gap filling");
+
+    CHECK(first->data == original && first->capacity == 16 && allocation_calls == calls);
+    pass("Capacity reuse");
+
+    for (size_t i = 0; i < sizeof(write_buffer); ++i) {
+        write_buffer[i] = (uint8_t)(i + 1);
+    }
+    /* Cross each boundary by one byte, then fill the remaining capacity. */
+    for (size_t cap = 16; cap <= sizeof(write_buffer); cap *= 2) {
+        size_t start = second->size;
+        uintptr_t previous = (uintptr_t)second->data;
+        calls = allocation_calls;
+        CHECK(write_all(second, start, write_buffer + start, 1));
+        CHECK(second->capacity == cap && (uintptr_t)second->data != previous);
+        CHECK(contents_match(second, write_buffer, start + 1));
+        CHECK(write_all(second, start + 1, write_buffer + start + 1, cap - start - 1));
+        CHECK(contents_match(second, write_buffer, cap));
+        CHECK(allocation_calls == calls + 1 && write_memory_ok(cap));
+    }
+    pass("Capacity growth");
+
+    CHECK(contents_match(first, expected, 16) && first->data == original);
+    CHECK(contents_match(second, write_buffer, sizeof(write_buffer)));
+    pass("Data preservation");
+
+    calls = allocation_calls;
+    CHECK(write_all(second, 0, write_buffer, sizeof(write_buffer)));
+    CHECK(write_all(second, sizeof(write_buffer) - 1, "Z", 1));
+    write_buffer[sizeof(write_buffer) - 1] = 'Z';
+    CHECK(contents_match(second, write_buffer, sizeof(write_buffer)));
+    CHECK(allocation_calls == calls && second->capacity == RAMFS_FILE_MAX_SIZE);
+    pass("Maximum file size");
+
+    size_t written = SIZE_MAX;
+    CHECK(ramfs_write_file(NULL, 0, "X", 1, &written) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(written == 0 && rejected(first, 0, NULL, 1, RAMFS_ERR_INVALID_ARGUMENT));
+    CHECK(ramfs_write_file(first, 0, "X", 1, NULL) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(contents_match(first, expected, 16));
+    pass("Invalid write arguments");
+
+    CHECK(rejected(first, SIZE_MAX, "X", 1, RAMFS_ERR_FILE_TOO_LARGE));
+    CHECK(rejected(first, 1, write_buffer, SIZE_MAX, RAMFS_ERR_FILE_TOO_LARGE));
+    CHECK(rejected(first, RAMFS_FILE_MAX_SIZE, "X", 1, RAMFS_ERR_FILE_TOO_LARGE));
+    CHECK(rejected(first, RAMFS_FILE_MAX_SIZE - 1, "XY", 2, RAMFS_ERR_FILE_TOO_LARGE));
+    CHECK(allocation_calls == calls);
+    pass("Overflow protection");
+
+    /* Leave room for the 16-byte difference, but not the new 32-byte buffer. */
+    size_t reserve = RAMFS_MEMORY_LIMIT - ramfs_memory_used() - 16;
+    void *block = ramfs_test_alloc(reserve);
+    CHECK(block);
+    calls = allocation_calls;
+    CHECK(rejected(first, 15, "XY", 2, RAMFS_ERR_NO_MEMORY));
+    CHECK(allocation_calls == calls);
+    ramfs_test_free(block, reserve);
+    CHECK(write_memory_ok(sizeof(write_buffer)));
+    pass("Memory budget failure");
+
+    fail_next = true;
+    CHECK(rejected(first, 15, "XY", 2, RAMFS_ERR_NO_MEMORY));
+    CHECK(!fail_next && allocation_calls == calls + 1);
+    pass("Heap allocation failure");
+
+    CHECK(first->data == original && contents_match(first, expected, 16));
+    CHECK(contents_match(second, write_buffer, sizeof(write_buffer)));
+    CHECK(root->file_count == RAMFS_MAX_FILES && root->dir_count == 0);
+    CHECK(root == ramfs_get_root() && !root->parent && !strncmp(root->name, "/", 2));
+    for (size_t i = 0; i < RAMFS_MAX_DIRS; ++i) {
+        CHECK(!root->dirs[i]);
+    }
+    for (size_t i = 0; i < RAMFS_MAX_FILES; ++i) {
+        CHECK(root->files[i] == saved[i] && ramfs_find_file(root, names[i]) == saved[i]);
+        if (i >= 2) {
+            CHECK(!saved[i]->data && !saved[i]->size && !saved[i]->capacity);
+        }
+    }
+    CHECK(write_memory_ok(sizeof(write_buffer)));
+    pass("Write integrity");
+
+    printk("[RAMFS TEST] Files: %u/%u\n", root->file_count, RAMFS_MAX_FILES);
+    printk("[RAMFS TEST] Memory used: %u bytes\n", ramfs_memory_used());
+    printk("[RAMFS TEST] Frame leak: %u\n", initial_frames - pmm_get_free_frames());
+    printk("[RAMFS TEST] Passed: %u/36\n", passed);
+    printk("[RAMFS TEST] SUCCESS\n");
+}
 
 void ramfs_run_tests(void)
 {
@@ -185,9 +386,47 @@ void ramfs_run_tests(void)
     CHECK(!ramfs_init() && intact(root, RAMFS_MAX_FILES));
     pass("Reinitialization");
 
-    printk("[RAMFS TEST] Files: %u/%u\n", root->file_count, RAMFS_MAX_FILES);
-    printk("[RAMFS TEST] Memory used: %u bytes\n", ramfs_memory_used());
-    printk("[RAMFS TEST] Frame leak: %u\n", initial_frames - pmm_get_free_frames());
-    printk("[RAMFS TEST] Passed: %u/16\n", passed);
-    printk("[RAMFS TEST] SUCCESS\n");
+    calls = allocation_calls;
+    uint8_t data[sizeof(sample)];
+    memcpy(data, sample, sizeof(data));
+    struct ramfs_file file = {
+        .name = "sample.bin", .data = data, .size = 5, .capacity = sizeof(data)
+    };
+    size_t actual = SIZE_MAX;
+    CHECK(read_matches(saved[0], 0, 1, 0));
+    CHECK(read_matches(&file, 2, 0, 0));
+    CHECK(ramfs_read_file(&file, 0, NULL, 0, &actual) == RAMFS_OK && actual == 0);
+    pass("Empty and zero-length reads");
+
+    CHECK(read_matches(&file, 0, 5, 5));
+    CHECK(read_matches(&file, 1, 3, 3));
+    CHECK(read_matches(&file, 4, 1, 1));
+    pass("Binary and partial reads");
+
+    CHECK(read_matches(&file, 3, SIZE_MAX, 2));
+    CHECK(read_matches(&file, 5, 1, 0));
+    CHECK(read_matches(&file, 6, 1, 0));
+    CHECK(read_matches(&file, SIZE_MAX, SIZE_MAX, 0));
+    pass("EOF and size limits");
+
+    uint8_t byte = 0xA5;
+    actual = SIZE_MAX;
+    CHECK(ramfs_read_file(NULL, 0, &byte, 1, &actual) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(actual == 0 && byte == 0xA5);
+    actual = SIZE_MAX;
+    CHECK(ramfs_read_file(&file, 0, NULL, 1, &actual) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(actual == 0);
+    CHECK(ramfs_read_file(&file, 0, &byte, 1, NULL) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(byte == 0xA5);
+    pass("Invalid read arguments");
+
+    CHECK(file.data == data && file.size == 5 && file.capacity == sizeof(data));
+    CHECK(strncmp(file.name, "sample.bin", sizeof(file.name)) == 0);
+    for (size_t i = 0; i < sizeof(data); ++i) {
+        CHECK(data[i] == sample[i]);
+    }
+    CHECK(allocation_calls == calls && intact(root, RAMFS_MAX_FILES));
+    pass("Read integrity");
+
+    test_writes(root);
 }

@@ -89,13 +89,13 @@ make -B RING3_TESTS=1
 qemu-system-i386 -m 64 -kernel build/ring3-tests/houston.elf
 ```
 
-Run the [RAMFS file creation tests](docs/architecture.md#ramfs-tests) through GRUB 2. Select only one test configuration.
+Run the RAMFS [file creation](docs/architecture.md#ramfs-tests), [read](docs/architecture.md#ramfs-read) and [write tests](docs/architecture.md#ramfs-write-tests) through GRUB 2. Select only one test configuration.
 
 ```bash
 make run RAMFS_TESTS=1
 ```
 
-Expect `[RAMFS TEST] Passed: 16/16` and `[RAMFS TEST] SUCCESS`. The kernel halts without starting the shell. The root retains 16 empty files (704 bytes of RAMFS budget).
+Expect `[RAMFS TEST] Passed: 36/36` and `[RAMFS TEST] SUCCESS`. The kernel halts without starting the shell. The root retains 16 files, including 2 with data (4816 bytes of RAMFS budget).
 
 Run the virtual memory manager (VMM) integration tests inside QEMU.
 

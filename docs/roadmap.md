@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 15 is complete. See [Ring 3, TSS and syscall acceptance](architecture.md#stage15-acceptance). Step 16.1.1 defines the [RAMFS file structure](architecture.md#ramfs-file). Step 16.1.2 defines the [directory structure](architecture.md#ramfs-dir). Step 16.1.3 defines [RAMFS limits](architecture.md#ramfs-limits). Step 16.1.4.1 initializes the [RAMFS root](architecture.md#ramfs-root). Step 16.1.4.2 implements [name validation](architecture.md#ramfs-name). Step 16.1.4.3 implements [directory entry lookup](architecture.md#ramfs-lookup). Step 16.1.4.4 implements [RAMFS memory accounting](architecture.md#ramfs-memory). Step 16.1.4.5 implements [empty file creation](architecture.md#ramfs-create-file). Step 16.1.4.6 completes [file creation verification](architecture.md#ramfs-tests). File reading comes next.
+Stage 15 is complete. See [Ring 3, TSS and syscall acceptance](architecture.md#stage15-acceptance). Step 16.1.1 defines the [RAMFS file structure](architecture.md#ramfs-file). Step 16.1.2 defines the [directory structure](architecture.md#ramfs-dir). Step 16.1.3 defines [RAMFS limits](architecture.md#ramfs-limits). Step 16.1.4.1 initializes the [RAMFS root](architecture.md#ramfs-root). Step 16.1.4.2 implements [name validation](architecture.md#ramfs-name). Step 16.1.4.3 implements [directory entry lookup](architecture.md#ramfs-lookup). Step 16.1.4.4 implements [RAMFS memory accounting](architecture.md#ramfs-memory). Step 16.1.4.5 implements [empty file creation](architecture.md#ramfs-create-file). Step 16.1.4.6 completes [file creation verification](architecture.md#ramfs-tests). Step 16.1.5 implements [file reading](architecture.md#ramfs-read). Step 16.1.6.1 defines the [write contract](architecture.md#ramfs-write). Step 16.1.6.2 implements [buffer growth](architecture.md#ramfs-growth). Step 16.1.6.3 implements [data writes](architecture.md#ramfs-write-data). Step 16.1.6.4 completes [write and read verification](architecture.md#ramfs-write-tests). File deletion comes next.
 
 ---
 
@@ -747,8 +747,12 @@ Verification criteria
   - [x] 16.1.4.4. Allocate memory within the budget.
   - [x] 16.1.4.5. Implement empty file creation.
   - [x] 16.1.4.6. Run file creation integration tests.
-- [ ] Implement reading.
-- [ ] Implement writing.
+- [x] 16.1.5. Implement reading.
+- [x] 16.1.6. Implement writing.
+  - [x] 16.1.6.1. Define write semantics and interface.
+  - [x] 16.1.6.2. Implement file buffer growth.
+  - [x] 16.1.6.3. Implement data writes.
+  - [x] 16.1.6.4. Run write and read integration tests.
 - [ ] Implement deletion.
 - [ ] Implement simple directories.
 - [ ] Implement directory listing.
