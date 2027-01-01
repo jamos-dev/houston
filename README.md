@@ -41,6 +41,8 @@ gmake -B run
 
 Use `gmake` in place of `make` throughout this guide on macOS. On Apple Silicon, the cross-compiler generates 32-bit x86 code and QEMU emulates the processor. Wait for `Houston>` in the QEMU window.
 
+On macOS, `gmake run` and `gmake debug` enable QEMU scaling (`-display cocoa,zoom-to-fit=on`). Drag a corner of the window to enlarge the display along with it. Toggle scaling under **View → Zoom To Fit**.
+
 The ISO target searches `PATH` for `grub-mkrescue` first, then `i686-elf-grub-mkrescue`. To select a specific executable, run `gmake iso GRUB_MKRESCUE=/path/to/grub-mkrescue`. Building the ELF alone requires no GRUB.
 
 ## Building

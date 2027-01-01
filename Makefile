@@ -25,6 +25,11 @@ ISO_FILE := build/houston.iso
 # Homebrew installs GRUB tools with the i686-elf- prefix.
 GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue || command -v i686-elf-grub-mkrescue)
 
+HOST_OS := $(shell uname -s)
+ifeq ($(HOST_OS),Darwin)
+QEMU_DISPLAY := -display cocoa,zoom-to-fit=on
+endif
+
 # Source files
 ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
 	$(ARCH_DIR)/cpu/io.asm \
@@ -154,11 +159,11 @@ iso: build
 
 run: iso
 	@echo "Starting QEMU..."
-	qemu-system-i386 -cdrom $(ISO_FILE) -m 64
+	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 $(QEMU_DISPLAY)
 
 debug: iso
 	@echo "Starting QEMU for debug..."
-	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 -s -S
+	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 $(QEMU_DISPLAY) -s -S
 
 clean:
 	@echo "Cleaning..."

@@ -41,6 +41,8 @@ gmake -B run
 
 В командах этого руководства на macOS используй `gmake` вместо `make`. На Apple Silicon кросс-компилятор генерирует 32-битный код x86, а QEMU эмулирует процессор. Дождись приглашения `Houston>` в окне QEMU.
 
+На macOS команды `gmake run` и `gmake debug` включают масштабирование QEMU (`-display cocoa,zoom-to-fit=on`). Потяни за угол окна, чтобы увеличить изображение вместе с окном. Настройку можно переключить в меню **View → Zoom To Fit**.
+
 При создании ISO Makefile сначала ищет в `PATH` команду `grub-mkrescue`, затем `i686-elf-grub-mkrescue`. Чтобы выбрать конкретный исполняемый файл, выполни `gmake iso GRUB_MKRESCUE=/path/to/grub-mkrescue`. Для сборки только ELF загрузчик GRUB не требуется.
 
 ## Сборка
