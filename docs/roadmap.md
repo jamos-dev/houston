@@ -46,7 +46,7 @@ R6 results across 32, 64 and 128 MiB of RAM — 24/24 VMM integration tests, 768
 
 ### Next stage
 
-Stage 15 is complete. See [Ring 3, TSS and syscall acceptance](architecture.md#stage15-acceptance). Step 16.1.1 defines the [RAMFS file structure](architecture.md#ramfs-file). Step 16.1.2 defines the [directory structure](architecture.md#ramfs-dir). Step 16.1.3 defines [RAMFS limits](architecture.md#ramfs-limits). Step 16.1.4.1 initializes the [RAMFS root](architecture.md#ramfs-root). Step 16.1.4.2 implements [name validation](architecture.md#ramfs-name). Step 16.1.4.3 implements [directory entry lookup](architecture.md#ramfs-lookup). Step 16.1.4.4 implements [RAMFS memory accounting](architecture.md#ramfs-memory). Step 16.1.4.5 implements [empty file creation](architecture.md#ramfs-create-file). Step 16.1.4.6 completes [file creation verification](architecture.md#ramfs-tests). Step 16.1.5 implements [file reading](architecture.md#ramfs-read). Step 16.1.6.1 defines the [write contract](architecture.md#ramfs-write). Step 16.1.6.2 implements [buffer growth](architecture.md#ramfs-growth). Step 16.1.6.3 implements [data writes](architecture.md#ramfs-write-data). Step 16.1.6.4 completes [write and read verification](architecture.md#ramfs-write-tests). Step 16.1.7.1 defines the [file deletion contract](architecture.md#ramfs-delete). Step 16.1.7.2 implements [file deletion](architecture.md#ramfs-delete-impl). Step 16.1.7.3 completes [deletion and memory reclamation tests](architecture.md#ramfs-delete-tests). Step 16.1.8.1 defines the [subdirectory creation contract](architecture.md#ramfs-create-dir). Step 16.1.8.2 implements [subdirectory creation](architecture.md#ramfs-create-dir-impl). Step 16.1.8.3 passed the [directory creation tests](architecture.md#ramfs-dir-tests). Step 16.1.9.1 defines the [directory listing contract](architecture.md#ramfs-get-entry). Step 16.1.9.2 implements [indexed entry lookup](architecture.md#ramfs-get-entry-impl). Step 16.1.9.3 passed the [listing tests](architecture.md#ramfs-list-tests). Section 16.1 is complete. Step 16.2.1 defines the [common file interface](architecture.md#fs-api). Step 16.2.2 implements [absolute path validation](architecture.md#fs-validate-path). Step 16.2.3 implements [object and parent lookup](architecture.md#fs-resolve). Step 16.2.4 implements [file and directory creation by path](architecture.md#fs-create). Step 16.2.5 implements [reads and writes by path](architecture.md#fs-io). Step 16.2.6 implements [file removal by path](architecture.md#fs-remove). Step 16.2.7 implements [directory listing by path](architecture.md#fs-list). Step 16.2.8 passed the [common interface integration tests](architecture.md#fs-tests). Section 16.2 is complete. Shell verification follows in 16.3.
+Stage 15 is complete. See [Ring 3, TSS and syscall acceptance](architecture.md#stage15-acceptance). Step 16.1.1 defines the [RAMFS file structure](architecture.md#ramfs-file). Step 16.1.2 defines the [directory structure](architecture.md#ramfs-dir). Step 16.1.3 defines [RAMFS limits](architecture.md#ramfs-limits). Step 16.1.4.1 initializes the [RAMFS root](architecture.md#ramfs-root). Step 16.1.4.2 implements [name validation](architecture.md#ramfs-name). Step 16.1.4.3 implements [directory entry lookup](architecture.md#ramfs-lookup). Step 16.1.4.4 implements [RAMFS memory accounting](architecture.md#ramfs-memory). Step 16.1.4.5 implements [empty file creation](architecture.md#ramfs-create-file). Step 16.1.4.6 completes [file creation verification](architecture.md#ramfs-tests). Step 16.1.5 implements [file reading](architecture.md#ramfs-read). Step 16.1.6.1 defines the [write contract](architecture.md#ramfs-write). Step 16.1.6.2 implements [buffer growth](architecture.md#ramfs-growth). Step 16.1.6.3 implements [data writes](architecture.md#ramfs-write-data). Step 16.1.6.4 completes [write and read verification](architecture.md#ramfs-write-tests). Step 16.1.7.1 defines the [file deletion contract](architecture.md#ramfs-delete). Step 16.1.7.2 implements [file deletion](architecture.md#ramfs-delete-impl). Step 16.1.7.3 completes [deletion and memory reclamation tests](architecture.md#ramfs-delete-tests). Step 16.1.8.1 defines the [subdirectory creation contract](architecture.md#ramfs-create-dir). Step 16.1.8.2 implements [subdirectory creation](architecture.md#ramfs-create-dir-impl). Step 16.1.8.3 passed the [directory creation tests](architecture.md#ramfs-dir-tests). Step 16.1.9.1 defines the [directory listing contract](architecture.md#ramfs-get-entry). Step 16.1.9.2 implements [indexed entry lookup](architecture.md#ramfs-get-entry-impl). Step 16.1.9.3 passed the [listing tests](architecture.md#ramfs-list-tests). Section 16.1 is complete. Step 16.2.1 defines the [common file interface](architecture.md#fs-api). Step 16.2.2 implements [absolute path validation](architecture.md#fs-validate-path). Step 16.2.3 implements [object and parent lookup](architecture.md#fs-resolve). Step 16.2.4 implements [file and directory creation by path](architecture.md#fs-create). Step 16.2.5 implements [reads and writes by path](architecture.md#fs-io). Step 16.2.6 implements [file removal by path](architecture.md#fs-remove). Step 16.2.7 implements [directory listing by path](architecture.md#fs-list). Step 16.2.8 passed the [common interface integration tests](architecture.md#fs-tests). Section 16.2 is complete. Step 16.3.1 defines the [file command contracts](architecture.md#shell-fs). Step 16.3.2 implements [FS error reporting](architecture.md#shell-fs-errors). Step 16.3.3 adds [mkdir](architecture.md#shell-mkdir). Step 16.3.4 adds [touch](architecture.md#shell-touch). Step 16.3.5 adds [write](architecture.md#shell-write). Step 16.3.6 adds [cat](architecture.md#shell-cat). Step 16.3.7 adds [ls](architecture.md#shell-ls). Step 16.3.8 adds [rm](architecture.md#shell-rm). Stage 16 is complete. See [shell and RAMFS acceptance results](architecture.md#stage16-acceptance). Next is the choice of a virtual disk device in QEMU (17.1).
 
 ---
 
@@ -778,15 +778,28 @@ Verification criteria
 - [x] 16.2.7. List directory entries by path.
 - [x] 16.2.8. Run integration tests for the common interface.
 
-### 16.3. Verification
+### 16.3. Shell integration and verification
 
-- [ ] Create a file.
-- [ ] Write content.
-- [ ] Read the content.
-- [ ] Overwrite it.
-- [ ] Delete the file.
-- [ ] Test error handling.
-- [ ] Test boundary sizes.
+- [x] 16.3.1. Define [file command syntax and behavior](architecture.md#shell-fs).
+- [x] [Reject overlong lines before command execution](architecture.md#shell-line-overflow).
+- [x] 16.3.2. Implement shared file operation error reporting.
+- [x] 16.3.3. Create directories with `mkdir`.
+- [x] 16.3.4. Create empty files with `touch`.
+- [x] 16.3.5. Write text with `write`.
+- [x] 16.3.6. Display file contents with `cat`.
+- [x] 16.3.7. List directory entries with `ls`.
+- [x] 16.3.8. Remove files with `rm`.
+- [x] 16.3.9. Verify the commands together in the shell.
+
+#### Checks for 16.3.9
+
+- [x] Create a file.
+- [x] Write content.
+- [x] Read the content.
+- [x] Overwrite it.
+- [x] Delete the file.
+- [x] Test error handling.
+- [x] Test boundary sizes.
 
 **Acceptance criterion.** RAMFS works and is accessible through the kernel shell.
 

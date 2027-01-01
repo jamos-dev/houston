@@ -64,6 +64,7 @@ Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. Aft
 ```text
 [PAGING] Recursive mapping verified
 [HEAP] Mapped 16 pages
+[RAMFS] Root directory ready
 [PS/2] IRQ1 ready
 
 Houston> help
@@ -72,6 +73,12 @@ Available commands:
   clear  - Clear the screen
   ticks  - Show system tick count
   mem    - Show memory statistics
+  mkdir  - Create a directory
+  touch  - Create an empty file
+  write  - Write text to an existing file
+  cat    - Display file contents
+  ls     - List directory contents
+  rm     - Remove a file
   reboot - Restart the system
   halt   - Halt the CPU
 Houston> test
@@ -86,6 +93,63 @@ Type `clear` to clear the screen. A new prompt appears in the top left corner. T
 Run `ticks` twice with a pause. The value in `Ticks: N` counts handled IRQ0 interrupts and increases by about 100 per second. The 32-bit counter wraps to zero. Extra arguments produce `Usage: ticks`.
 
 Run `mem` to see free physical frames, their size in KiB and heap statistics in bytes. The `Bitmap capacity` field covers the 4 GiB address space regardless of installed RAM. The `Used/unavailable` count includes allocated, reserved and unavailable frames. The PMM already accounts for the heap.
+
+The [mkdir command](docs/architecture.md#shell-mkdir) creates one directory by absolute path. Create the parent first. Success returns directly to the prompt. Directories disappear on reboot.
+
+```text
+Houston> mkdir /home
+Houston> mkdir /home/docs
+Houston> mkdir /home
+Error: Already exists
+Houston> mkdir
+Usage: mkdir <path>
+```
+
+The [touch command](docs/architecture.md#shell-touch) creates an empty file at an absolute path. The parent directory must exist. Repeating the command preserves the file contents and reports an error. After the `mkdir` example, try these commands.
+
+```text
+Houston> touch /home/docs/hello.txt
+Houston> touch /home/docs/hello.txt
+Error: Already exists
+Houston> touch
+Usage: touch <path>
+```
+
+The [write command](docs/architecture.md#shell-write) writes from the start of an existing file, joining 1 to 14 words with single spaces. After the `touch` example, try two writes.
+
+```text
+Houston> write /home/docs/hello.txt hello world
+Houston> write /home/docs/hello.txt hi
+```
+
+The file now contains `hillo world` (11 bytes). The second write replaces only the first two bytes. No newline or NUL is appended. Attempting to enter more than 127 characters rejects the whole line.
+
+The [cat command](docs/architecture.md#shell-cat) displays a file by absolute path. It preserves printable ASCII and line feeds (LF) and displays other bytes as dots. An empty file returns directly to the prompt. Check the preceding writes with this command.
+
+```text
+Houston> cat /home/docs/hello.txt
+hillo world
+Houston>
+```
+
+The [ls command](docs/architecture.md#shell-ls) lists the root or a directory at an absolute path. After the examples above, check the file size.
+
+```text
+Houston> ls /home/docs
+[FILE]  hello.txt  11 bytes
+Houston> ls
+[DIR]  home
+```
+
+The [rm command](docs/architecture.md#shell-rm) removes one file by absolute path. Success returns directly to the prompt. Directories cannot be removed.
+
+```text
+Houston> rm /home/docs/hello.txt
+Houston> ls /home/docs
+Empty directory
+Houston> rm /home/docs
+Error: Is a directory
+```
 
 In QEMU, try `reboot x` first. The shell prints `Usage: reboot`. Running `reboot` without arguments immediately restarts the virtual machine. After GRUB loads the kernel, wait for `Houston>` and try `ticks`.
 

@@ -64,6 +64,7 @@ qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 ```text
 [PAGING] Recursive mapping verified
 [HEAP] Mapped 16 pages
+[RAMFS] Root directory ready
 [PS/2] IRQ1 ready
 
 Houston> help
@@ -72,6 +73,12 @@ Available commands:
   clear  - Clear the screen
   ticks  - Show system tick count
   mem    - Show memory statistics
+  mkdir  - Create a directory
+  touch  - Create an empty file
+  write  - Write text to an existing file
+  cat    - Display file contents
+  ls     - List directory contents
+  rm     - Remove a file
   reboot - Restart the system
   halt   - Halt the CPU
 Houston> test
@@ -86,6 +93,63 @@ Houston>
 Введите `ticks` дважды с паузой. Значение `Ticks: N` показывает число обработанных IRQ0 и растёт примерно на 100 в секунду. При переполнении 32-битный счётчик переходит к нулю. При лишних аргументах выводится `Usage: ticks`.
 
 Команда `mem` показывает свободные физические кадры, их объём в КиБ и статистику кучи в байтах. Поле `Bitmap capacity` описывает адресное пространство 4 ГиБ при любом объёме установленной RAM. В `Used/unavailable` входят выделенные, зарезервированные и недоступные кадры. Память кучи уже учтена в PMM.
+
+Команда [mkdir](docs/ru/architecture.md#shell-mkdir) создаёт один каталог по абсолютному пути. Сначала создайте родителя. При успехе сразу возвращается приглашение. После перезагрузки каталоги исчезают.
+
+```text
+Houston> mkdir /home
+Houston> mkdir /home/docs
+Houston> mkdir /home
+Error: Already exists
+Houston> mkdir
+Usage: mkdir <path>
+```
+
+Команда [touch](docs/ru/architecture.md#shell-touch) создаёт пустой файл по абсолютному пути. Родительский каталог должен существовать. Повторный вызов сохраняет содержимое файла и сообщает об ошибке. После примера с `mkdir` попробуйте следующие команды.
+
+```text
+Houston> touch /home/docs/hello.txt
+Houston> touch /home/docs/hello.txt
+Error: Already exists
+Houston> touch
+Usage: touch <path>
+```
+
+Команда [write](docs/ru/architecture.md#shell-write) записывает текст в существующий файл с начала, соединяя от 1 до 14 слов одиночными пробелами. После примера с `touch` выполните две записи.
+
+```text
+Houston> write /home/docs/hello.txt hello world
+Houston> write /home/docs/hello.txt hi
+```
+
+В файле останется `hillo world` (11 байт). Вторая запись заменяет только первые два байта. Перевод строки и NUL не добавляются. При попытке ввести больше 127 символов Shell отклонит всю строку.
+
+Команда [cat](docs/ru/architecture.md#shell-cat) показывает файл по абсолютному пути. Печатные ASCII-символы и переводы строк LF сохраняются, остальные байты отображаются точками. Для пустого файла сразу возвращается приглашение. Проверьте результат предыдущих записей.
+
+```text
+Houston> cat /home/docs/hello.txt
+hillo world
+Houston>
+```
+
+Команда [ls](docs/ru/architecture.md#shell-ls) показывает содержимое корня или каталога по абсолютному пути. После примеров выше проверьте размер файла.
+
+```text
+Houston> ls /home/docs
+[FILE]  hello.txt  11 bytes
+Houston> ls
+[DIR]  home
+```
+
+Команда [rm](docs/ru/architecture.md#shell-rm) удаляет один файл по абсолютному пути. При успехе сразу появляется приглашение. Удалять каталоги нельзя.
+
+```text
+Houston> rm /home/docs/hello.txt
+Houston> ls /home/docs
+Empty directory
+Houston> rm /home/docs
+Error: Is a directory
+```
 
 В QEMU сначала введите `reboot x`. Shell выведет `Usage: reboot`. Команда `reboot` без аргументов сразу перезагружает виртуальную машину. После загрузки через GRUB дождитесь `Houston>` и проверьте `ticks`.
 

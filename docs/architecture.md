@@ -192,9 +192,19 @@ The `shell_init()` function clears `line_ready`. While the flag is clear, `shell
 
 Enter (`'\n'`) sets `line_ready` even at zero length. The newline stays out of the buffer. In QEMU with 64 MiB, step 13.1.3 covered an empty line, editing `help` and the length limit. Attempting to append the 128th character preserved the line and its terminator. Backspace made room for a space.
 
+<a id="shell-line-overflow"></a>
+
+#### Preventing execution of truncated commands
+
+In [shell.c](../src/kernel/shell/shell.c) a line of exactly 127 characters is valid. Before overflow, Backspace frees space for another character. Attempting to append a printable character to the full buffer sets `line_overflow`. Losing the end of a path could otherwise make `rm` delete a different file. Backspace edits the visible prefix but cannot recover discarded input, so the flag stays set.
+
+On Enter the shell skips parsing and execution of an overlong line, prints `Error: Command line too long` and returns to the prompt. This check covers the line editor only. It cannot detect input lost in the keyboard queue.
+
+QMP checks in QEMU at 64 MiB covered VGA output and kernel memory. A `ticks` command padded to 127 characters ran, including after deleting and retyping the last space. Lines of 128 and 160 characters were rejected. Backspace after overflow left 126 characters and the line was still rejected. The next command ran and 17 words still produced `Too many arguments`.
+
 ### Repeated input (13.1.4)
 
-The function `shell_clear_line()` sets `line_length = 0`, `line_buffer[0] = '\0'` and `line_ready = false`. Both `shell_init()` at startup and `shell_run()` after `shell_execute()` returns call it. Bytes beyond the first zero may retain old values. The keyboard queue and diagnostic counters are preserved.
+The function `shell_clear_line()` sets `line_length = 0`, `line_buffer[0] = '\0'`, `line_ready = false` and `line_overflow = false`. Both `shell_init()` at startup and `shell_run()` after execution or rejection call it. Bytes beyond the first zero may retain old values. The keyboard queue and diagnostic counters are preserved.
 
 In GDB, `break shell_clear_line if *(unsigned char *)&line_ready` skips the initial reset. After parsing, `x/s` shows only the bytes up to the first zero. Before clearing, inspect `x/s &line_buffer`, `p *(unsigned *)&line_length` and `x/ub &line_ready`. Repeat after `finish`. Expect an empty string, length 0 and flag 0.
 
@@ -202,7 +212,7 @@ One QEMU boot with 64 MiB and QMP covered 10 lines including `help`, three conse
 
 ### Command line parsing (13.1.5)
 
-After Enter and before clearing the line, `shell_run()` calls `static int shell_parse_line(char *line, char **argv)`. It skips spaces, stores each word's starting address in `argv` and replaces the first space after each word with `'\0'`. ASCII 0x20 is the only separator. Quotes and backslashes are ordinary characters. No heap allocation is needed.
+After Enter, if the line did not overflow, `shell_run()` calls `static int shell_parse_line(char *line, char **argv)`. It skips spaces, stores each word's starting address in `argv` and replaces the first space after each word with `'\0'`. ASCII 0x20 is the only separator. Quotes and backslashes are ordinary characters. No heap allocation is needed.
 
 The local `argv` array contains 17 pointers. Up to 16 words include the command name in `argv[0]`. Success returns the word count with `argv[argc] == NULL`. Empty and space-only lines return 0. On finding a 17th word the function returns -1 and sets `argv[0] = NULL`. Ignore all other entries on error. Word pointers are valid only until the line is cleared.
 
@@ -1772,3 +1782,140 @@ The `EXPECT_IF` macro samples IF immediately after each operation with `cpu_inte
 In group 9 linking with `--wrap=kmalloc` allows one growth allocation to fail so the test can check the original contents. In group 12 seven 4096-byte buffers are live. RAMFS rejects the eighth before reaching the heap, leaving the allocation count unchanged. Cleanup retains only 16 directories. The `only_directories()` helper checks 2240 RAMFS bytes, 2304 aligned heap payload bytes, 16 allocated blocks and the initial free PMM frame count. The static root is excluded.
 
 **Verification.** At 32, 64 and 128 MiB in QEMU through GRUB 2 the standard kernel reached `Houston>`, RAMFS passed 60/60 groups and FS passed 16/16. Both suites reported `Frame leak: 0` and `SUCCESS`. All eight configurations built and passed Multiboot 1 validation. The standard ELF excludes both test entry points and the `kmalloc()` wrapper. Make rejects FS combined with any of the other six test modes.
+
+<a id="shell-fs"></a>
+
+### 16.3.1. Shell file commands
+
+**Implementation status.** [mkdir](#shell-mkdir), [touch](#shell-touch), [write](#shell-write), [cat](#shell-cat), [ls](#shell-ls) and [rm](#shell-rm) are available. The [shell](../src/kernel/shell/shell.c) uses the [public file API](#fs-api) from Boot with IF set. The API restores IF before the shell prints results. IRQ1 continues to supply keyboard input. No command needs direct RAMFS access, a new interrupt handler or a system call.
+
+| Syntax | API | Successful behavior |
+|---|---|---|
+| `mkdir <path>` | `fs_mkdir()` | Create one directory. The parent must exist. |
+| `touch <path>` | `fs_create()` | Create an empty file. An existing name is an error. Preserve existing contents. |
+| `write <path> <text...>` | `fs_write()` | Write one or more words at offset 0 in an existing file. Preserve any remaining tail. |
+| `cat <path>` | `fs_read()` | Read successive chunks until a successful zero-byte read. Advance by the actual byte count. |
+| `ls [path]` | `fs_get_entry()` | Default to `/`. Start at index 0 and stop at `FS_END`. |
+| `rm <path>` | `fs_remove()` | Delete one file. Reject directories, including root. |
+
+**Input.** Register each command in `help` when implemented. Match exact lowercase command names. Require [absolute paths](#fs-validate-path). No working directory, recursion, redirection or quote processing. For incorrect argument counts print `Usage: ` followed by the syntax above and skip the operation. The existing parser rejects more than 16 words including the command with `Too many arguments`. Successful changes produce no output before the next prompt.
+
+The 128-byte line buffer accepts 127 printable ASCII characters plus NUL. Attempting to append another character [rejects the whole line](#shell-line-overflow). The 288-byte API path limit does not fit in a command line.
+
+**Text.** Join the 1–14 text words with one ASCII space. Leading, repeated and trailing spaces are lost. Write once without a trailing NUL or newline. With single separators, `write /x ` leaves 118 bytes of text. For `cat`, output exactly the bytes read using the [VGA character interface](../src/drivers/video/vga.c), never as a format string. Preserve printable ASCII and LF. Display other bytes, including embedded NUL, as `.`. End nonempty output with a newline if the last byte was not LF. Empty files produce no data line.
+
+**Listing.** Print one line per entry in [FS order](#fs-list), for example `[DIR]  docs` or `[FILE]  note  5 bytes`. Print `Empty directory` only for `FS_END` at index 0. Stop on any error. Each call returns one snapshot.
+
+**Errors.** Print one English message and return to the prompt. A missing parent also yields `FS_ERR_NOT_FOUND`.
+
+| Result | Message |
+|---|---|
+| `FS_ERR_INVALID_ARGUMENT` | `Error: Invalid argument` |
+| `FS_ERR_INVALID_PATH` | `Error: Invalid path` |
+| `FS_ERR_NOT_FOUND` | `Error: File not found` |
+| `FS_ERR_NOT_DIRECTORY` | `Error: Not a directory` |
+| `FS_ERR_IS_DIRECTORY` | `Error: Is a directory` |
+| `FS_ERR_EXISTS` | `Error: Already exists` |
+| `FS_ERR_DIR_FULL` | `Error: Directory full` |
+| `FS_ERR_DEPTH_LIMIT` | `Error: Depth limit exceeded` |
+| `FS_ERR_FILE_TOO_LARGE` | `Error: File too large` |
+| `FS_ERR_NO_MEMORY` | `Error: Out of memory` |
+
+**Example from [check 16.3.9](#stage16-acceptance).** Writes start at offset 0. The shorter write replaces the first two bytes and preserves the rest of the file.
+
+```text
+Houston> mkdir /home
+Houston> touch /home/n
+Houston> write /home/n hello   world
+Houston> cat /home/n
+hello world
+Houston> write /home/n hi
+Houston> cat /home/n
+hillo world
+Houston> write /home/n hello from houston
+Houston> cat /home/n
+hello from houston
+Houston> ls /home
+[FILE]  n  18 bytes
+Houston> rm /home/n
+Houston> rm /home/n
+Error: File not found
+Houston> ls /home
+Empty directory
+```
+
+<a id="shell-fs-errors"></a>
+
+### 16.3.2. Shared file operation error reporting
+
+The private `shell_print_fs_error(enum fs_result result)` helper in [shell.c](../src/kernel/shell/shell.c) selects a message from the [command table](#shell-fs) using the [file API](../include/kernel/fs.h) result. It returns immediately for `FS_OK` and `FS_END`. The caller handles end of list. Unknown codes produce `Error: Unknown filesystem error`. Each error uses one `printk("Error: %s\n", message)` call after the file operation returns. The helper does not access RAMFS or change IF.
+
+A temporary QEMU build booted through GRUB 2 at 64 MiB tested all 12 enum values and code 999 with IF = 0 and IF = 1. VGA memory comparison confirmed 11 lines for each state. IF was preserved after each call. The standard build passed checks for `help`, `clear`, `ticks`, `mem`, `halt` and `reboot`. The `Houston>` prompt returned after reboot. RAMFS passed 60/60 groups and FS passed 16/16.
+
+<a id="shell-mkdir"></a>
+
+### 16.3.3. Creating a directory from the shell
+
+In [shell.c](../src/kernel/shell/shell.c) the dispatcher matches `mkdir` including the terminating NUL. The `shell_cmd_mkdir()` handler requires exactly one path. Otherwise it prints `Usage: mkdir <path>` without calling FS. With the correct argument count, [fs_mkdir(argv[1])](#fs-create) creates the directory and restores IF before [error reporting](#shell-fs-errors). Success returns directly to the prompt.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB, QMP checks covered keyboard input, `help`, argument errors, invalid paths, a missing parent, duplicate creation and rejection of an overlong line. After `mkdir /home` and `mkdir /home/docs` the `Used payload` field in `mem` rose from 0 to 288 bytes. A ninth level and a ninth root subdirectory were rejected. Kernel memory checks verified names, order, counts and parent links. For 15 directories RAMFS reported 2100 bytes and aligned heap payload reached 2160 bytes. The `ticks` value increased and `dropped_count` remained zero. RAMFS passed 60/60 groups and FS passed 16/16.
+
+<a id="shell-touch"></a>
+
+### 16.3.4. Creating an empty file from the shell
+
+In [shell.c](../src/kernel/shell/shell.c) the `touch <path>` command takes exactly one absolute path. For an incorrect argument count `shell_cmd_touch()` prints `Usage: touch <path>`. Otherwise it passes the result of [fs_create(argv[1])](#fs-create) to [shell_print_fs_error()](#shell-fs-errors). Success returns directly to the prompt. An existing name yields `Error: Already exists`. RAMFS stores no timestamps. Until the first nonempty write each file uses 44 bytes of RAMFS budget and 48 aligned heap payload bytes.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB, QMP checks covered `help`, argument and path errors, line overflow, 31- and 32-byte names and conflicts with `mkdir`. Kernel memory checks covered 16 files in the root and one in `/home/docs`. All had `data == NULL`, `size == 0` and `capacity == 0`. Attempting a 17th root file produced `Error: Directory full`. The root structure and memory usage were unchanged. Including two directories, RAMFS used 1028 bytes and `mem` reported 1104 bytes of used heap payload. The `ticks` counter increased and `dropped_count` stayed zero. RAMFS passed 60/60 groups and FS passed 16/16.
+
+<a id="shell-write"></a>
+
+### 16.3.5. Writing text from the shell
+
+In [shell.c](../src/kernel/shell/shell.c), `shell_cmd_write()` requires a path and at least one word. Otherwise it prints `Usage: write <path> <text...>`. For each word starting at `argv[2]` the handler checks that the word and separator fit in the 128-byte local buffer. It then calls [fs_write()](#fs-io) once at offset 0 with the actual text length excluding NUL and newline. A failed write preserves the entire file. After the API returns, the handler passes the result to [shell_print_fs_error()](#shell-fs-errors).
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB, QMP supplied keyboard input. Kernel memory contained `hillo world` after writing `hello   world` followed by `hi`. Buffer capacity grew from 16 to 32 and then 128 bytes. Both 14 words and a separate `write /x ` line with 118 text bytes succeeded. Attempts with 15 words or 119 text bytes for `/x` left the file unchanged. Checks covered argument and path errors, a missing file, a directory target and a nested file.
+
+After writing to `/x` and `/home/n` in this scenario, RAMFS used 372 bytes and `mem` reported 392 bytes. The [heap](../src/kernel/memory/heap.c) reused a 64-byte block with an 8-byte header for the second file's metadata. A 44-byte request needs 48 aligned bytes, but the 8-byte remainder is smaller than the 16-byte minimum block. All 56 bytes after the header therefore count as used. RAMFS passed 60/60 groups and FS passed 16/16.
+
+<a id="shell-cat"></a>
+
+### 16.3.6. Reading a file from the shell
+
+In [shell.c](../src/kernel/shell/shell.c), `shell_cmd_cat()` takes one path. For an incorrect argument count it prints `Usage: cat <path>`. Each [fs_read()](#fs-io) call fills up to 128 bytes of the local buffer and restores IF before output. The offset advances by `bytes_read`. A successful zero-byte read means EOF. An error stops the loop and goes to the [shared handler](#shell-fs-errors).
+
+The [vga_putchar()](../src/drivers/video/vga.c) function receives one character at a time. Printable ASCII and LF pass through unchanged. Other bytes become dots so NUL cannot stop output and Backspace cannot erase text. Percent signs are literal. If the last byte displayed was not LF, the handler adds a newline before the prompt or error message. Empty files add no extra line.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB, QMP checks covered `help`, empty and nested files, repeated reads, argument and path errors. Writing `hello world` followed by `hi` produced `hillo world`. A temporary build covered sizes of 127, 128, 129 and 4096 bytes, LF at offsets 127 and 128, binary data and literal `%s %u %x` output. For 4096 bytes the last 25 visible VGA rows were compared after scrolling. Displaying the test files made no `kmalloc()` calls. RAMFS passed 60/60 groups and FS passed 16/16.
+
+
+<a id="shell-ls"></a>
+
+#### 16.3.7. `ls [path]`
+
+In [shell.c](../src/kernel/shell/shell.c), `shell_cmd_ls()` defaults to the root `/`. Extra arguments produce `Usage: ls [path]`. Starting at index 0, it calls [fs_get_entry()](#fs-list) once per entry. Directories (`[DIR]`) appear first, followed by files (`[FILE]`) with sizes in bytes. `FS_END` stops the loop and prints `Empty directory` only at index 0. On error the command calls [shell_print_fs_error()](#shell-fs-errors) and stops.
+
+The API copies one entry to the caller's stack and restores IF before output. Indices may shift if another thread changes the directory between calls.
+
+QEMU checks covered empty and nested directories, path errors, file size after a shorter overwrite and VGA scrolling with 8 directories and 16 files. Heap usage was unchanged after listing.
+
+<a id="shell-rm"></a>
+
+#### 16.3.8. `rm <path>`
+
+In [shell.c](../src/kernel/shell/shell.c), `shell_cmd_rm()` requires exactly one argument. Otherwise it prints `Usage: rm <path>` and returns before accessing the filesystem. [fs_remove()](#fs-remove) removes a file by absolute path and restores IF before returning. [shell_print_fs_error()](#shell-fs-errors) prints only errors. The root and all other directories are protected from removal.
+
+In QEMU, removing `/home/x` preserved the contents of `/x`. Heap usage returned from 272 to 208 bytes and RAMFS usage from 260 to 200 bytes. Repeating the command printed `Error: File not found`. Recreating the file produced a zero-byte file.
+
+<a id="stage16-acceptance"></a>
+
+#### 16.3.9. Shell and RAMFS acceptance
+
+All seven [stage 16](roadmap.md) checks passed in QEMU i386 with 64 MiB of RAM. QMP supplied keyboard events and captured VGA text at `0xb8000` for comparison. After [creating, writing, reading, overwriting and deleting](#shell-fs) the file, heap usage returned from 224 to 144 bytes and RAMFS usage from 216 to 140 bytes. Duplicate creation, an invalid path and attempts to remove directories produced errors. The file contents remained intact.
+
+- A 31-character name succeeded and 32 characters failed. A 16-word command succeeded and 17 words failed.
+- The prefix `write /x ` plus 118 text characters filled the 127-character line. The shell rejected a 128-character line in full. In both cases `cat` showed the original 118 bytes.
+- The root held 8 directories and 16 files. Adding one more of either type failed. All 24 entries and the prompt remained visible after VGA scrolling. Removing a file made room for a new one.
+- The IRQ0 counter advanced from 284 to 1702. The keyboard dropped 0 events.
+
+Separate builds passed [FS_TESTS](#fs-tests) (16/16) and [RAMFS_TESTS](#ramfs-tests) (60/60). Both reported `Frame leak: 0`. The file API tests cover the 4096-byte file limit because shell lines are shorter and each write starts at offset zero.
