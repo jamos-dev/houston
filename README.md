@@ -30,6 +30,19 @@ GRUB 2 loads an ELF32 image using Multiboot 1. The NASM entry point sets up the 
 | Run and debug | `qemu-system-i386`, GDB with i386 support for debugging |
 | Optional [screenshot script](scripts/qemu_screenshot.py) | Python 3 |
 
+### macOS (Homebrew)
+
+Install the tools with Homebrew, then build and boot Houston from the repository root.
+
+```bash
+brew install make nasm i686-elf-binutils i686-elf-gcc i686-elf-grub xorriso mtools qemu gdb
+gmake -B run
+```
+
+Use `gmake` in place of `make` throughout this guide on macOS. On Apple Silicon, the cross-compiler generates 32-bit x86 code and QEMU emulates the processor. Wait for `Houston>` in the QEMU window.
+
+The ISO target searches `PATH` for `grub-mkrescue` first, then `i686-elf-grub-mkrescue`. To select a specific executable, run `gmake iso GRUB_MKRESCUE=/path/to/grub-mkrescue`. Building the ELF alone requires no GRUB.
+
 ## Building
 
 Run commands from the repository root. The [Makefile](Makefile) looks for the cross-compiler and linker in `PATH`. If they are in `/opt/cross/bin/`, for example, run `export CROSS_TOOLCHAIN=/opt/cross` in your shell or use `make iso CROSS_TOOLCHAIN=/opt/cross` for one build. Run `unset CROSS_TOOLCHAIN` to resume searching `PATH`.

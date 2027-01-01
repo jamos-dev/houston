@@ -30,6 +30,19 @@ GRUB 2 загружает ELF32 по протоколу Multiboot 1. Код вх
 | Запуск и отладка | `qemu-system-i386`, для отладки — GDB с поддержкой i386 |
 | Дополнительный [скрипт снимка экрана](scripts/qemu_screenshot.py) | Python 3 |
 
+### macOS (Homebrew)
+
+Установи инструменты через Homebrew, затем собери и запусти Houston из корня репозитория.
+
+```bash
+brew install make nasm i686-elf-binutils i686-elf-gcc i686-elf-grub xorriso mtools qemu gdb
+gmake -B run
+```
+
+В командах этого руководства на macOS используй `gmake` вместо `make`. На Apple Silicon кросс-компилятор генерирует 32-битный код x86, а QEMU эмулирует процессор. Дождись приглашения `Houston>` в окне QEMU.
+
+При создании ISO Makefile сначала ищет в `PATH` команду `grub-mkrescue`, затем `i686-elf-grub-mkrescue`. Чтобы выбрать конкретный исполняемый файл, выполни `gmake iso GRUB_MKRESCUE=/path/to/grub-mkrescue`. Для сборки только ELF загрузчик GRUB не требуется.
+
 ## Сборка
 
 Выполняй команды из корня репозитория. [Makefile](Makefile) ищет кросс-компилятор и линковщик в `PATH`. Если они находятся, например, в `/opt/cross/bin/`, выполни `export CROSS_TOOLCHAIN=/opt/cross` в текущем терминале или используй `make iso CROSS_TOOLCHAIN=/opt/cross` для одной сборки. Чтобы вернуться к поиску в `PATH`, выполни `unset CROSS_TOOLCHAIN`.

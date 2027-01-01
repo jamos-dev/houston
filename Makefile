@@ -22,8 +22,8 @@ KERNEL_ELF := build/houston.elf
 KERNEL_BIN := build/houston.bin
 ISO_FILE := build/houston.iso
 
-# GRUB
-GRUB_DIR := /usr/lib/grub/i386-pc
+# Homebrew installs GRUB tools with the i686-elf- prefix.
+GRUB_MKRESCUE ?= $(shell command -v grub-mkrescue || command -v i686-elf-grub-mkrescue)
 
 # Source files
 ASM_SRCS := $(ARCH_DIR)/boot/entry.asm \
@@ -143,12 +143,13 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 ISOFS_DIR := build/isofs
 
 iso: build
+	@test -n "$(GRUB_MKRESCUE)" || { echo "Missing grub-mkrescue or i686-elf-grub-mkrescue in PATH" >&2; exit 1; }
 	@echo "Creating ISO image..."
 	rm -rf $(ISOFS_DIR)
 	mkdir -p $(ISOFS_DIR)/boot/grub
 	cp $(KERNEL_ELF) $(ISOFS_DIR)/boot/
 	cp boot/grub.cfg $(ISOFS_DIR)/boot/grub/
-	grub-mkrescue -o $(ISO_FILE) $(ISOFS_DIR) 2>&1
+	"$(GRUB_MKRESCUE)" -o $(ISO_FILE) $(ISOFS_DIR) 2>&1
 	@echo "ISO created: $(ISO_FILE)"
 
 run: iso
@@ -156,7 +157,7 @@ run: iso
 	qemu-system-i386 -cdrom $(ISO_FILE) -m 64
 
 debug: iso
-	@echo "Staring QEMU for debug..."
+	@echo "Starting QEMU for debug..."
 	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 -s -S
 
 clean:
