@@ -2,6 +2,8 @@
 
 global inb
 global outb
+global inw
+global outw
 global io_wait
 
 ; unsigned char inb(unsigned short port)
@@ -19,6 +21,22 @@ outb:
     mov dx, ax
     mov al, byte [esp+8]      ; al = val
     out dx, al
+    ret
+
+; Word I/O requires port access permission. i386 cdecl uses 4-byte slots.
+; Both functions use caller-saved EAX and EDX.
+; uint16_t inw(uint16_t port) -- return the word zero-extended in EAX.
+inw:
+    mov dx, word [esp+4]     ; port
+    xor eax, eax
+    in  ax, dx
+    ret
+
+; void outw(uint16_t port, uint16_t val)
+outw:
+    mov dx, word [esp+4]     ; port
+    mov ax, word [esp+8]     ; val
+    out dx, ax
     ret
 
 ; void io_wait(void)

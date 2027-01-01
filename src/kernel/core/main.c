@@ -32,6 +32,7 @@
 #include "kernel/tests/heap_test.h"
 #else
 #include "drivers/input/keyboard.h"
+#include "drivers/ata.h"
 #include "kernel/ramfs.h"
 #include "kernel/shell/shell.h"
 #endif
@@ -130,7 +131,18 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     }
     printk("[PS/2] IRQ1 ready\n");
     shell_init();
-    pic_unmask_irq(0); /* PIT channel 0. Shell enables IF after setup. */
+    pic_unmask_irq(0);
+    cpu_interrupts_enable(); /* ATA polling uses PIT ticks. */
+    enum ata_result probe = ata_init();
+    if (probe == ATA_ERR_NO_DEVICE) {
+        printk("[ATA] No device detected\n");
+    } else if (probe == ATA_OK) {
+        uint32_t sectors = ata_sector_count();
+        printk("[ATA] Primary master detected\n");
+        printk("[ATA] LBA28 supported\n");
+        printk("[ATA] Sectors: %u\n", sectors);
+        printk("[ATA] Capacity: %u MiB\n", sectors / 2048u); /* 512-byte sectors */
+    }
     shell_run();
 #endif
 

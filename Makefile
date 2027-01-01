@@ -110,7 +110,7 @@ OBJ_DIR := build/vmm-tests/obj
 KERNEL_ELF := build/vmm-tests/houston.elf
 else
 C_SRCS += $(KERNEL_DIR)/ramfs.c $(KERNEL_DIR)/fs.c
-C_SRCS += $(DRIVER_DIR)/input/keyboard.c
+C_SRCS += $(DRIVER_DIR)/input/keyboard.c $(DRIVER_DIR)/ata.c
 C_SRCS += $(KERNEL_DIR)/shell/shell.c
 endif
 
@@ -121,7 +121,7 @@ ALL_OBJS := $(ASM_OBJS) $(C_OBJS)
 # Linker script
 LINKER_SCRIPT := linker/i386.ld
 
-.PHONY: all build run iso clean dirs
+.PHONY: all build run debug iso clean dirs disk run-disk debug-disk
 
 all: build
 
@@ -157,14 +157,30 @@ iso: build
 	"$(GRUB_MKRESCUE)" -o $(ISO_FILE) $(ISOFS_DIR) 2>&1
 	@echo "ISO created: $(ISO_FILE)"
 
-run: iso
-	@echo "Starting QEMU..."
-	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 $(QEMU_DISPLAY)
+# Keep the disposable RAW disk separate from the GRUB ISO tree.
+disk:
+	@test ! -L build && test ! -L build/disk.img || { echo "Refusing a symlinked disk path" >&2; exit 1; }
+	@mkdir -p build
+	@if [ ! -e build/disk.img ]; then \
+		set -C; dd if=/dev/zero bs=1048576 count=16 > build/disk.img; \
+	fi
+	@test -f build/disk.img && test "$$(wc -c < build/disk.img)" -eq 16777216 || \
+		{ echo "Expected a 16 MiB regular file at build/disk.img" >&2; exit 1; }
 
-debug: iso
-	@echo "Starting QEMU for debug..."
-	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 $(QEMU_DISPLAY) -s -S
+run-disk debug-disk: disk
+run-disk debug-disk: private QEMU_DISK := -machine pc -boot order=d \
+	-drive file=build/disk.img,format=raw,if=none,id=houston \
+	-device ide-hd,drive=houston,bus=ide.0,unit=0
+debug: private QEMU_DEBUG := -s -S
+debug-disk: private QEMU_DEBUG := -gdb tcp:127.0.0.1:1234 -S
+
+run debug run-disk debug-disk: iso
+	@echo "Starting QEMU..."
+	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 $(QEMU_DISPLAY) $(QEMU_DISK) $(QEMU_DEBUG)
 
 clean:
 	@echo "Cleaning..."
-	rm -rf build
+	@test ! -L build
+	rm -rf build/obj build/isofs build/houston.elf build/houston.bin build/houston.iso
+	rm -rf build/fs-tests build/ramfs-tests build/ring3-tests build/thread-tests \
+		build/thread-list-tests build/heap-tests build/vmm-tests

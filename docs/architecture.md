@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document covers the kernel through 16.1.7.1. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through step 17.1.8. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -170,7 +170,7 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
 7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
-8. All builds call `heap_init()`, `user_stack_init()` and `thread_init()` in order and halt on failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `ramfs_init()` before `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0 and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+8. All builds call `heap_init()`, `user_stack_init()` and `thread_init()` in order and halt on failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `ramfs_init()` before `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0, enables interrupts, calls `ata_init()` and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
 ### Shell line buffer (13.1.1)
 
@@ -250,7 +250,7 @@ In QEMU with 64 MiB, GDB and QMP verified all 4000 bytes of video memory startin
 
 ### The ticks command (13.2.3)
 
-In the standard build `pic_unmask_irq(0)` unmasks PIT channel 0 with IF clear. Once the shell enables interrupts, each delivered IRQ0 (vector 0x20) calls `timer_handler()`. The timer wakes the CPU from `HLT` even without input. The shell rechecks the queue and waits again if no character is available.
+In the standard build `pic_unmask_irq(0)` unmasks PIT channel 0 with IF clear. Once Boot enables interrupts before ATA initialization, each delivered IRQ0 (vector 0x20) calls `timer_handler()`. The timer wakes the CPU from `HLT` even without input. The shell rechecks the queue and waits again if no character is available.
 
 The handler `shell_cmd_ticks(int argc)` checks for `argc == 1` and then reads a snapshot via `uint32_t pit_get_ticks(void)` and prints it with `Ticks: %u`. Extra arguments produce `Usage: ticks`. The counter tracks handled interrupts. Individual pulses may be missed during prolonged masking. The counter wraps from 0xFFFFFFFF to 0 at 100 Hz after about 497 days.
 
@@ -503,7 +503,7 @@ At step 13.2.5.2 a temporary QEMU build with 64 MiB simulated a busy buffer via 
 
 ### PS/2 keyboard input
 
-In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, initializes the line, unmasks IRQ0 and starts the shell loop. The masks are 0xFC/0xFF.
+In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, initializes the line, unmasks IRQ0, enables interrupts, calls `ata_init()` and starts the shell loop. The masks are 0xFC/0xFF.
 
 IRQ1 wakes the CPU. IDT[0x21] leads through `pic_stub_1` and `pic_handler()` to `keyboard_handler()`. It reads status at 0x64, consumes at most one byte at 0x60 when OBF is set and discards AUX or erroneous input. The dispatcher sends one master EOI. IRET restores IF and the return address. On wakeup this points just past HLT. The [keyboard decision](decisions/ps2_keyboard.md) describes debugging and limits. Neither memory test build links the driver.
 
@@ -527,7 +527,7 @@ The [Makefile](../Makefile) uses GNU Make, i686-elf-gcc, NASM and i686-elf-ld. E
 | `make iso VMM_TESTS=1` | `build/vmm-tests/obj/` | `build/vmm-tests/houston.elf` |
 | `make iso HEAP_TESTS=1` | `build/heap-tests/obj/` | `build/heap-tests/houston.elf` |
 
-The `iso` target copies the selected ELF and GRUB configuration into the image tree and runs `grub-mkrescue`. The shared file `build/houston.iso` holds the most recent ISO build. Switching configurations requires no cleanup. `make clean` removes the entire `build/` directory.
+The `iso` target copies the selected ELF and GRUB configuration into the image tree and runs `grub-mkrescue`. The shared file `build/houston.iso` holds the most recent ISO build. Switching configurations requires no cleanup. `make clean` removes standard build outputs and test build directories. It preserves `build/disk.img` and unrelated files in `build/`.
 
 ## 10. Integration tests
 
@@ -1919,3 +1919,104 @@ All seven [stage 16](roadmap.md) checks passed in QEMU i386 with 64 MiB of RAM. 
 - The IRQ0 counter advanced from 284 to 1702. The keyboard dropped 0 events.
 
 Separate builds passed [FS_TESTS](#fs-tests) (16/16) and [RAMFS_TESTS](#ramfs-tests) (60/60). Both reported `Frame leak: 0`. The file API tests cover the 4096-byte file limit because shell lines are shorter and each write starts at offset zero.
+
+<a id="ata-pio"></a>
+
+## 17.1.1. IDE disk and ATA PIO
+
+[Stage 17](roadmap.md) targets a virtual IDE disk in QEMU. ATA PIO lets the CPU transfer data through I/O ports without setting up DMA. The first driver will poll device status with a timeout. The driver supports identification, single-sector reads and writes. The shell continues to use RAMFS.
+
+On the `pc` machine with a `piix3-ide` controller, reserve the primary channel for `ide-hd` (`ide.0`, unit 0, ports `0x1F0–0x1F7` and `0x3F6`). The boot ISO stays on the secondary channel (`ide-cd`, `ide.1`, unit 0). The `-boot order=d` option selects CD-ROM boot.
+
+The initial scope is LBA28 with 512-byte logical sectors. A zero-based sector number must be below both the device sector count and 2²⁸. Future write tests will use only a separate disposable image inside the repository. Never attach host disks.
+
+### Configuration check
+
+After building the ISO (`gmake iso` on macOS), check the layout without a disk file. The temporary 16 MiB `null-co` device discards writes. Its size is specific to this check.
+
+```sh
+qemu-system-i386 -machine pc -m 64 -display none -cdrom build/houston.iso \
+  -drive if=none,id=testdisk,driver=null-co,size=16777216 \
+  -device ide-hd,drive=testdisk,bus=ide.0,unit=0 -boot order=d -monitor stdio
+```
+
+In QEMU 11.2.0 the monitor commands `info qtree` and `info mtree` confirmed device placement and ports. A VGA dump at `0xB8000` showed the `Houston>` prompt. Enter `quit` to exit. This verifies ISO boot with the disk attached. This boot check did not exercise sector I/O.
+
+<a id="word-io"></a>
+
+## 17.1.3. 16-bit port I/O
+
+The [C header](../include/arch/i386/io.h) declares two [NASM functions](../src/arch/i386/cpu/io.asm) for ports that support word access, including the [ATA PIO](specs/ata_pio.md) Data register. The kernel calls them in Ring 0. Each function performs one transfer without polling the device.
+
+A near `call` pushes the return address. Under i386 cdecl each argument occupies 4 bytes. Both functions load the low 16 bits of the first argument from `[ESP+4]` into DX. The caller cleans up the arguments and must treat EAX and EDX as clobbered.
+
+- `uint16_t inw(uint16_t port)` clears EAX before `in ax, dx` (bytes `66 ED`). AX receives the port value and the upper 16 bits of EAX remain zero.
+- `void outw(uint16_t port, uint16_t val)` loads AX from `[ESP+8]` and executes `out dx, ax` (bytes `66 EF`).
+
+In a separate test build, C code saved the QEMU standard VGA index (port `0x01CE`), wrote and read back `0x0000 0xFFFF 0xA55A 0x5AA5 0x0100 0x00FF`, then restored and verified the original index. The test left the VGA data port untouched and reported `WORD PASS`. The normal build reached `Houston>`. This check performed no disk operations.
+
+<a id="ata-identify"></a>
+
+## 17.1.4. IDENTIFY DEVICE
+
+In the normal build Boot calls [ata_init()](../src/drivers/ata.c) once with IRQ0 enabled. The primary channel uses polling without IRQ14. After ISO boot the Device register held `0xB0` (slave) and status was `0x00`. Selecting the master (`0xA0`) changed status to `0x50`. The driver therefore accepts zero status before selection.
+
+Wait phases are channel idle (0), device selected (1), data ready (2) and completion (3). Each ends after 200 PIT ticks (2 seconds at 100 Hz) or 1,000,000 polls, whichever comes first. After command `0xEC` the driver reads 256 words via [inw()](#word-io) into a stack buffer. [ata_sector_count()](../include/drivers/ata.h) returns 0 until the [response checks](specs/ata_pio.md) succeed. Valid capacities range from 1 to 2²⁸ logical sectors of 512 bytes. The MiB display rounds down.
+
+QEMU without a disk reported `[ATA] No device detected`. [Temporary disks](#ata-pio) of 16 and 64 MiB reported 32768 and 131072 sectors. Both `ticks` and `ls` worked in all three cases. Separate builds used linker wrappers to simulate stuck BSY, stopped and wrapping counters, ERR, missing LBA, zero capacity and a longer logical sector. All reached the shell. This probe does not transfer user sectors.
+
+<a id="ata-read"></a>
+
+## 17.1.5. Reading one ATA sector
+
+The [interface](../include/drivers/ata.h) is `enum ata_result ata_read_sector(uint32_t lba, void *buffer)`. A single caller with IRQ0 enabled supplies at least 512 writable bytes. No alignment is required. NULL, an absent disk or `lba >= ata_sector_count()` returns an error before any port access.
+
+In the [driver](../src/drivers/ata.c), `select_device()` puts the top four LBA28 bits in Device. The three remaining bytes go into Low, Mid and High. Sector Count is 1. The `receive_block()` helper issues [READ SECTORS](specs/ata_pio.md) (`0x20`), waits for DRQ, reads 256 words through `inw()` onto the stack and checks completion. Only then does `memcpy()` copy the sector to the buffer. A hardware error or timeout sets usable capacity to zero until reboot to prevent further commands on a potentially busy channel.
+
+A separate QEMU build used a sparse 9 GiB read-only raw image with a temporary QCOW2 overlay. Seven reads at LBAs `0, 1, 0x12345, 0x1000102, 0x11FFFFF, 0x12345, 0` matched all 512 bytes each. Checks covered an unaligned buffer, guard bytes, NULL, bounds and an absent disk. Linker wrappers simulated stuck BSY and ERR after transfer. The buffer stayed intact and no second command was issued. According to `qemu-img map` all three overlays had no guest-written blocks. The shell still uses RAMFS.
+
+<a id="ata-write"></a>
+
+## 17.1.6. Writing one ATA sector
+
+The [interface](../include/drivers/ata.h) is `enum ata_result ata_write_sector(uint32_t lba, const void *buffer)`. One caller with IRQ0 enabled must supply 512 readable bytes. NULL, an offline disk, an invalid LBA or missing FLUSH CACHE support (IDENTIFY word 83) returns an error before issuing any command. A disk without flush support remains readable.
+
+The [driver](../src/drivers/ata.c) shares `prepare_sector()` with reads. After [WRITE SECTORS](specs/ata_pio.md) (`0x30`) requests data, C combines each byte pair low byte first, even at an odd address. NASM `outw()` sends 256 words to `0x1F0`. Phase 5 waits for BSY and DRQ to clear and DRDY to be set. Only then does the driver issue FLUSH CACHE (`0xE7`). Phase 4 waits for completion without transferring data. Its limit is 60 seconds or 1,000,000 polls without tick progress. Other phases retain their original limits.
+
+Only a successful flush returns `ATA_OK`. A device error or timeout takes the disk offline until reboot. The sector may already have changed. No automatic retry occurs.
+
+A temporary test build wrote LBAs 0, 13398, 32767 and 13398 again on a new disposable 16 MiB RAW image. Each write was read back. A fresh QEMU process verified all three final sectors. The entire image matched the expected bytes after each shutdown. Linker wrappers simulated absent flush support, stuck BSY, write and flush errors and a flush timeout with accelerated ticks. Normal boot and the RAMFS shell do not issue writes.
+
+<a id="ata-results"></a>
+
+## 17.1.7. ATA results and timeouts
+
+[ata_init(), ata_read_sector() and ata_write_sector()](../include/drivers/ata.h) return `enum ata_result`. Compare explicitly with `ATA_OK` (0). The previous boolean success test would invert the outcome.
+
+| Result | Meaning |
+|---|---|
+| `ATA_OK` | Success, including cache flush on write |
+| `ATA_ERR_INVALID_ARGUMENT` | NULL buffer |
+| `ATA_ERR_NO_DEVICE` | No device response at probe or device disappeared |
+| `ATA_ERR_OUT_OF_RANGE` | LBA at or beyond capacity |
+| `ATA_ERR_UNSUPPORTED` | Unsupported IDENTIFY data or write without flush support |
+| `ATA_ERR_TIMEOUT` | PIT deadline or poll limit reached |
+| `ATA_ERR_DEVICE_FAULT` | DF set after BSY clears |
+| `ATA_ERR_COMMAND_FAILED` | Command returned ERR without DF |
+| `ATA_ERR_OFFLINE` | A previous hardware failure disabled the disk |
+
+The [driver](../src/drivers/ata.c) checks the buffer, disk state, LBA and write capability in order. Validation errors preserve the state. After a hardware failure the first call returns the cause. Later requests with a valid buffer return `ATA_ERR_OFFLINE` before port access. An absent or unsupported device at boot retains its probe result.
+
+Status and Error are hexadecimal. Phase numbers are decimal. A stale ERR before a command is ignored. Once BSY clears, DF takes priority and Error is sampled only with ERR set. For example, `phase=5 Status=51 Error=04` indicates an aborted write. The [polling limits](specs/ata_pio.md) also cover a stalled clock.
+
+A temporary QEMU build checked all nine results with disposable images and linker wrappers, including stuck BSY with frozen ticks, an accelerated flush timeout, DF, ERR and repeat requests. A fresh QEMU process verified the written sectors. The entire 16 MiB image matched the expected contents.
+
+<a id="test-disk"></a>
+
+## 17.1.8. Test disk
+
+The [Makefile](../Makefile) target `disk` creates a zero-filled 16 MiB RAW file at `build/disk.img` only if missing. It rejects symlinks, non-regular files and sizes other than 16777216 bytes. Use this path only for the disposable project image. Git ignores it. The disk starts without a partition table or file system.
+
+Both `run-disk` and `debug-disk` depend on `disk` and `iso`. They attach the writable image to the [primary master](#ata-pio) and boot GRUB from CD-ROM. Debug mode pauses the CPU and listens on `127.0.0.1:1234`. Standard `run` and `debug` omit the disk. See the [launch instructions](../README.md).
+
+In an isolated build a marker at byte 1048576 survived repeated creation, cleanup and rebuilding. In headless QEMU, `run` reported no disk. Both disk targets reached `Houston>` with 32768 sectors, after resuming the paused VM for debugging. The image contents remained unchanged.

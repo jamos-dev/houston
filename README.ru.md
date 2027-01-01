@@ -68,6 +68,7 @@ qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 [HEAP] Mapped 16 pages
 [RAMFS] Root directory ready
 [PS/2] IRQ1 ready
+[ATA] No device detected
 
 Houston> help
 Available commands:
@@ -88,6 +89,17 @@ Unknown command: test
 Houston> help abc
 Usage: help
 Houston>
+```
+
+Обычный запуск подключает только ISO. Сообщение `[ATA] No device detected` ожидаемо. Для загрузки с [тестовым IDE-диском](docs/ru/architecture.md#test-disk) выполни `make run-disk` (на macOS — `gmake run-disk`). Команда автоматически создаёт пустой RAW-образ `build/disk.img` размером 16 МиБ при его отсутствии. Для создания без запуска используй `make disk`. Образ сохраняется между запусками и при `make clean`. Shell по-прежнему работает с RAMFS.
+
+Команда `make debug-disk` запускает QEMU с тем же диском и приостановленным процессором. В GDB выполни `target remote 127.0.0.1:1234`, затем `continue`. Ожидаемый вывод при загрузке с диском
+
+```text
+[ATA] Primary master detected
+[ATA] LBA28 supported
+[ATA] Sectors: 32768
+[ATA] Capacity: 16 MiB
 ```
 
 Введите `clear`, чтобы очистить экран. Новое приглашение появится в левом верхнем углу. При вводе `clear abc` Shell выведет `Usage: clear` и сохранит текст на экране.
@@ -204,7 +216,7 @@ qemu-system-i386 -cdrom build/houston.iso -m 64 -smp 1
 [STACK TEST] SUCCESS
 ```
 
-Тестовый ELF находится в `build/vmm-tests/houston.elf`. Все конфигурации используют один путь для ISO. Чтобы вернуть штатный образ, выполни `make iso`. Очистка при переключении не нужна. Команда `make clean` удаляет весь каталог `build/`.
+Тестовый ELF находится в `build/vmm-tests/houston.elf`. Все конфигурации используют один путь для ISO. Чтобы вернуть штатный образ, выполни `make iso`. Очистка при переключении не нужна. Команда `make clean` удаляет штатные результаты сборки и каталоги тестовых сборок. Образ `build/disk.img` и прочие файлы в `build/` сохраняются.
 
 Запускай 13 тестов кучи отдельно. Make отклоняет одновременное включение `HEAP_TESTS=1` и `VMM_TESTS=1`.
 

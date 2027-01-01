@@ -68,6 +68,7 @@ Alternatively, `make run` builds the ISO and starts QEMU with 64 MiB of RAM. Aft
 [HEAP] Mapped 16 pages
 [RAMFS] Root directory ready
 [PS/2] IRQ1 ready
+[ATA] No device detected
 
 Houston> help
 Available commands:
@@ -88,6 +89,17 @@ Unknown command: test
 Houston> help abc
 Usage: help
 Houston>
+```
+
+The default launch attaches only the ISO. Expect `[ATA] No device detected`. To boot with the [test IDE disk](docs/architecture.md#test-disk), use `make run-disk` (`gmake run-disk` on macOS). It creates a blank 16 MiB RAW image at `build/disk.img` if missing. Use `make disk` to create it without launching QEMU. The image survives restarts and `make clean`. The shell still uses RAMFS.
+
+Use `make debug-disk` to start QEMU with the same disk and the CPU paused. In GDB run `target remote 127.0.0.1:1234`, then `continue`. Expect the following output when booting with the disk.
+
+```text
+[ATA] Primary master detected
+[ATA] LBA28 supported
+[ATA] Sectors: 32768
+[ATA] Capacity: 16 MiB
 ```
 
 Type `clear` to clear the screen. A new prompt appears in the top left corner. Typing `clear abc` prints `Usage: clear` without clearing the screen.
@@ -204,7 +216,7 @@ A successful run ends with these lines. On the first failure the suite reports `
 [STACK TEST] SUCCESS
 ```
 
-The test ELF lives in `build/vmm-tests/houston.elf`. All configurations share one ISO path. Run `make iso` to restore the standard image. Switching builds requires no cleanup. `make clean` removes the entire `build/` directory.
+The test ELF lives in `build/vmm-tests/houston.elf`. All configurations share one ISO path. Run `make iso` to restore the standard image. Switching builds requires no cleanup. `make clean` removes standard build outputs and test build directories. It preserves `build/disk.img` and unrelated files in `build/`.
 
 Run the 13 heap tests separately. Make rejects combining `HEAP_TESTS=1` and `VMM_TESTS=1`.
 
