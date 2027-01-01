@@ -27,7 +27,9 @@ enum ramfs_result {
     RAMFS_ERR_EXISTS,
     RAMFS_ERR_DIR_FULL,
     RAMFS_ERR_NO_MEMORY,
-    RAMFS_ERR_FILE_TOO_LARGE
+    RAMFS_ERR_FILE_TOO_LARGE,
+    RAMFS_ERR_NOT_FOUND,
+    RAMFS_ERR_IS_DIRECTORY
 };
 
 /* A new empty file needs only a name. The file owns its data buffer.
@@ -76,6 +78,11 @@ bool ramfs_entry_exists(const struct ramfs_dir *dir, const char *name);
 /* Create an empty file in a live directory after RAMFS initialization.
  * Call with IRQs disabled outside interrupt handlers. Errors leave dir intact. */
 enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name);
+
+/* Delete one file by name in a live directory with IRQs disabled outside
+ * interrupt handlers. Success invalidates all pointers to the file and its
+ * data, preserving the order and addresses of the remaining files. */
+enum ramfs_result ramfs_delete_file(struct ramfs_dir *dir, const char *name);
 
 /* Read up to count bytes from a valid, stable file. EOF is success with zero
  * bytes. Provide writable, disjoint storage for the result and copied bytes,

@@ -46,7 +46,7 @@
 
 ### Следующий этап
 
-Этап 15 завершён. См. [результаты приёмки Ring 3, TSS и системных вызовов](architecture.md#stage15-acceptance). В 16.1.1 определена [структура файла RAMFS](architecture.md#ramfs-file). В 16.1.2 определена [структура каталога](architecture.md#ramfs-dir). В 16.1.3 определены [ограничения RAMFS](architecture.md#ramfs-limits). В 16.1.4.1 инициализирован [корень RAMFS](architecture.md#ramfs-root). В 16.1.4.2 реализована [проверка имени](architecture.md#ramfs-name). В 16.1.4.3 реализован [поиск объекта в каталоге](architecture.md#ramfs-lookup). В 16.1.4.4 реализован [учёт памяти RAMFS](architecture.md#ramfs-memory). В 16.1.4.5 реализовано [создание пустого файла](architecture.md#ramfs-create-file). В 16.1.4.6 завершена [проверка создания файлов](architecture.md#ramfs-tests). В 16.1.5 реализовано [чтение файла](architecture.md#ramfs-read). В 16.1.6.1 определены [правила записи](architecture.md#ramfs-write). В 16.1.6.2 реализовано [расширение буфера](architecture.md#ramfs-growth). В 16.1.6.3 реализована [запись данных](architecture.md#ramfs-write-data). В 16.1.6.4 завершена [проверка записи и чтения](architecture.md#ramfs-write-tests). Далее — удаление файла.
+Этап 15 завершён. См. [результаты приёмки Ring 3, TSS и системных вызовов](architecture.md#stage15-acceptance). В 16.1.1 определена [структура файла RAMFS](architecture.md#ramfs-file). В 16.1.2 определена [структура каталога](architecture.md#ramfs-dir). В 16.1.3 определены [ограничения RAMFS](architecture.md#ramfs-limits). В 16.1.4.1 инициализирован [корень RAMFS](architecture.md#ramfs-root). В 16.1.4.2 реализована [проверка имени](architecture.md#ramfs-name). В 16.1.4.3 реализован [поиск объекта в каталоге](architecture.md#ramfs-lookup). В 16.1.4.4 реализован [учёт памяти RAMFS](architecture.md#ramfs-memory). В 16.1.4.5 реализовано [создание пустого файла](architecture.md#ramfs-create-file). В 16.1.4.6 завершена [проверка создания файлов](architecture.md#ramfs-tests). В 16.1.5 реализовано [чтение файла](architecture.md#ramfs-read). В 16.1.6.1 определены [правила записи](architecture.md#ramfs-write). В 16.1.6.2 реализовано [расширение буфера](architecture.md#ramfs-growth). В 16.1.6.3 реализована [запись данных](architecture.md#ramfs-write-data). В 16.1.6.4 завершена [проверка записи и чтения](architecture.md#ramfs-write-tests). В 16.1.7.1 определены [правила удаления файла](architecture.md#ramfs-delete). В 16.1.7.2 реализовано [удаление файла](architecture.md#ramfs-delete-impl). В 16.1.7.3 завершена [проверка удаления и возврата памяти](architecture.md#ramfs-delete-tests). Далее — простые каталоги.
 
 ---
 
@@ -753,7 +753,10 @@ C используется для:
   - [x] 16.1.6.2. Реализовать расширение буфера файла.
   - [x] 16.1.6.3. Реализовать запись данных.
   - [x] 16.1.6.4. Провести интеграционные тесты записи и чтения.
-- [ ] Реализовать удаление.
+- [x] 16.1.7. Реализовать удаление.
+  - [x] 16.1.7.1. Определить интерфейс и правила удаления файла.
+  - [x] 16.1.7.2. Реализовать удаление файла.
+  - [x] 16.1.7.3. Проверить удаление и освобождение памяти в интеграционных тестах.
 - [ ] Реализовать простые каталоги.
 - [ ] Реализовать listing.
 - [ ] Использовать heap только после проверки его стабильности.

@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document covers the kernel through 16.1.6.4. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through 16.1.7.1. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -1534,3 +1534,47 @@ Run `make run RAMFS_TESTS=1` for all [36 groups](../src/kernel/tests/ramfs_test.
 **16.1.6 acceptance.** QEMU boots through GRUB 2 at 32, 64 and 128 MiB reported `Passed: 36/36`, `Frame leak: 0` and `SUCCESS`. The root retains 16 files. Two contain data and the other 14 are empty. RAMFS usage is 16 × 44 + 16 + 4096 = 4816 bytes. Aligned heap payload is 16 × 48 + 16 + 4096 = 4880 bytes. Testing full reclamation awaits deletion support.
 
 All seven builds passed `grub-file --is-x86-multiboot`. Inspection with `nm` confirmed that the standard ELF excludes RAMFS test functions, the wrapper and test buffers. At 64 MiB the heap passed 13/13, VMM 9/9 and stack creation rollback 5/5. The standard shell command `mem` reported 0 used and 65528 free payload bytes.
+
+<a id="ramfs-delete"></a>
+
+### 16.1.7.1. File deletion contract
+
+[ramfs.h](../include/kernel/ramfs.h) declares the interface.
+
+```c
+enum ramfs_result ramfs_delete_file(struct ramfs_dir *dir, const char *name);
+```
+
+Kernel callers run with IF = 0 outside interrupt handlers. They supply a live directory and one readable [name](#ramfs-name). Lookup is case-sensitive and limited to immediate children. All checks precede directory changes.
+
+| Result | Condition |
+|---|---|
+| `RAMFS_ERR_INVALID_ARGUMENT` | RAMFS is uninitialized or either argument is `NULL` |
+| `RAMFS_ERR_INVALID_NAME` | The name is invalid |
+| `RAMFS_ERR_IS_DIRECTORY` | The name belongs to a subdirectory |
+| `RAMFS_ERR_NOT_FOUND` | The name is absent, including a repeated deletion |
+| `RAMFS_OK` | The file was deleted |
+
+**Sequence.** Save the matching file pointer. Shift subsequent pointers in `files` one slot left, decrement `file_count` and set the vacated last slot to `NULL`. For example, deleting `b` from `[a, b, c]` leaves `[a, c, NULL]`. The index of file `c` changes while its structure retains its address. Subdirectories remain unchanged.
+
+Call `ramfs_free(file->data, file->capacity)` first, then `ramfs_free(file, sizeof(*file))`. Reversing this order would require reading freed metadata. A file without a buffer releases only 44 metadata bytes. If a buffer exists, [RAMFS usage](#ramfs-memory) also drops by its entire capacity. Success invalidates all pointers to the deleted file, its fields and its data. A validation error preserves the directory, files and memory usage.
+
+**Verification.** The cross-compiler confirmed the signature, existing values 0–6, new codes `RAMFS_ERR_NOT_FOUND = 7` and `RAMFS_ERR_IS_DIRECTORY = 8`, and structure sizes of 44 and 140 bytes. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and the test build passed 36/36 creation, read and write groups. Step 16.1.7.3 added deletion tests.
+
+<a id="ramfs-delete-impl"></a>
+
+### 16.1.7.2. File deletion
+
+In [ramfs.c](../src/kernel/ramfs.c), `ramfs_find_file()` and `ramfs_delete_file()` share `ramfs_find_file_index()`. It returns the file index or `SIZE_MAX`. In the latter case deletion checks for a subdirectory with the same name to select the error code. Deleting the last file skips the shift loop. If it was the only file, `file_count` becomes zero and `files[0]` becomes `NULL`.
+
+**Verification.** `i686-elf-nm` confirmed that both builds contain `ramfs_delete_file`. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and the `RAMFS_TESTS=1` build reported `Passed: 36/36`, `Frame leak: 0` and `SUCCESS`. These 36 groups did not call deletion.
+
+<a id="ramfs-delete-tests"></a>
+
+### 16.1.7.3. Deletion and memory reclamation tests
+
+Run `make run RAMFS_TESTS=1` through GRUB 2. The [RAMFS tests](../src/kernel/tests/ramfs_test.c) check rejection before initialization and an attempt to delete a manually supplied subdirectory. Groups 37–43 start with a full root. They cover invalid arguments and names, repeated deletion, surviving file order and addresses, data preservation, name and slot reuse, and deletion of the first, middle, last and only entry.
+
+Each of 64 cycles writes 7 bytes into a 16-byte buffer and deletes the file. After deletion `intact(root, 0)` checks empty slots, zero RAMFS usage, one free heap block with no used bytes and the original PMM free frame count. Frame counts alone cannot detect leaks within the mapped heap.
+
+In QEMU at 32, 64 and 128 MiB the standard build reached `Houston>`. All three test runs reported `Files: 0/16`, `Memory used: 0 bytes`, `Frame leak: 0`, `Passed: 43/43` and `SUCCESS`.

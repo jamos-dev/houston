@@ -277,12 +277,75 @@ static void test_writes(struct ramfs_dir *root)
     }
     CHECK(write_memory_ok(sizeof(write_buffer)));
     pass("Write integrity");
+}
 
-    printk("[RAMFS TEST] Files: %u/%u\n", root->file_count, RAMFS_MAX_FILES);
-    printk("[RAMFS TEST] Memory used: %u bytes\n", ramfs_memory_used());
-    printk("[RAMFS TEST] Frame leak: %u\n", initial_frames - pmm_get_free_frames());
-    printk("[RAMFS TEST] Passed: %u/36\n", passed);
-    printk("[RAMFS TEST] SUCCESS\n");
+static void test_deletions(struct ramfs_dir *root)
+{
+    /* The write tests leave two binary files followed by empty files. */
+    unsigned calls = allocation_calls;
+    CHECK(ramfs_delete_file(NULL, names[0]) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(ramfs_delete_file(root, NULL) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(ramfs_delete_file(root, "a/b") == RAMFS_ERR_INVALID_NAME);
+    CHECK(ramfs_delete_file(root, "Hello.txt") == RAMFS_ERR_NOT_FOUND);
+    CHECK(root->file_count == RAMFS_MAX_FILES && write_memory_ok(sizeof(write_buffer)));
+    for (size_t i = 0; i < RAMFS_MAX_FILES; ++i) {
+        CHECK(root->files[i] == saved[i]);
+    }
+    pass("Rejected deletions");
+
+    size_t middle = RAMFS_MAX_FILES / 2;
+    CHECK(ramfs_delete_file(root, names[middle]) == RAMFS_OK);
+    CHECK(root->file_count == RAMFS_MAX_FILES - 1 && !root->files[root->file_count]);
+    CHECK(!ramfs_entry_exists(root, names[middle]));
+    for (size_t i = 0; i < root->file_count; ++i) {
+        CHECK(root->files[i] == saved[i < middle ? i : i + 1]);
+    }
+    CHECK(contents_match(saved[1], write_buffer, sizeof(write_buffer)));
+    CHECK(ramfs_memory_used() == root->file_count * sizeof(struct ramfs_file)
+          + 16 + sizeof(write_buffer));
+    pass("Delete middle entry");
+
+    CHECK(ramfs_delete_file(root, names[middle]) == RAMFS_ERR_NOT_FOUND);
+    CHECK(allocation_calls == calls);
+    CHECK(ramfs_create_file(root, names[middle]) == RAMFS_OK);
+    CHECK(root->file_count == RAMFS_MAX_FILES && write_memory_ok(sizeof(write_buffer)));
+    struct ramfs_file *last = ramfs_find_file(root, names[middle]);
+    CHECK(last && root->files[RAMFS_MAX_FILES - 1] == last);
+    CHECK(!last->data && !last->size && !last->capacity);
+    pass("Reuse name and directory slot");
+
+    CHECK(ramfs_delete_file(root, names[middle]) == RAMFS_OK);
+    CHECK(root->file_count == RAMFS_MAX_FILES - 1 && !root->files[root->file_count]);
+    CHECK(root->files[root->file_count - 1] == saved[RAMFS_MAX_FILES - 1]);
+    pass("Delete last entry");
+
+    CHECK(ramfs_delete_file(root, names[0]) == RAMFS_OK);
+    CHECK(!ramfs_entry_exists(root, names[0]));
+    CHECK(root->file_count == RAMFS_MAX_FILES - 2 && !root->files[root->file_count]);
+    CHECK(root->files[0] == saved[1] && ramfs_find_file(root, names[1]) == saved[1]);
+    CHECK(contents_match(saved[1], write_buffer, sizeof(write_buffer)));
+    CHECK(ramfs_memory_used() == root->file_count * sizeof(struct ramfs_file)
+          + sizeof(write_buffer));
+    pass("Delete first file with data");
+
+    for (size_t i = 2; i < RAMFS_MAX_FILES; ++i) {
+        if (i != middle) {
+            CHECK(ramfs_delete_file(root, names[i]) == RAMFS_OK);
+        }
+    }
+    CHECK(root->file_count == 1 && root->files[0] == saved[1]);
+    CHECK(ramfs_delete_file(root, names[1]) == RAMFS_OK);
+    CHECK(intact(root, 0));
+    pass("Delete only file and reclaim heap");
+
+    for (unsigned i = 0; i < 64; ++i) {
+        CHECK(create_next(root, 0));
+        CHECK(write_all(saved[0], 0, sample, sizeof(sample)));
+        CHECK(saved[0]->capacity == RAMFS_INITIAL_CAPACITY);
+        CHECK(ramfs_delete_file(root, names[0]) == RAMFS_OK);
+        CHECK(intact(root, 0));
+    }
+    pass("Repeated deletion with spare capacity");
 }
 
 void ramfs_run_tests(void)
@@ -292,6 +355,7 @@ void ramfs_run_tests(void)
     CHECK(!ramfs_get_root() && !ramfs_memory_used());
     static struct ramfs_dir child = { .name = "home" };
     CHECK(ramfs_create_file(&child, "early") == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(ramfs_delete_file(&child, "early") == RAMFS_ERR_INVALID_ARGUMENT);
     CHECK(!child.file_count && !ramfs_memory_used());
     CHECK(ramfs_init());
     pass("Initialization");
@@ -342,6 +406,7 @@ void ramfs_run_tests(void)
     root->dirs[0] = &child;
     root->dir_count = 1;
     CHECK(ramfs_create_file(root, "home") == RAMFS_ERR_EXISTS);
+    CHECK(ramfs_delete_file(root, "home") == RAMFS_ERR_IS_DIRECTORY);
     CHECK(root->dir_count == 1 && root->dirs[0] == &child && child.parent == root);
     CHECK(ramfs_find_dir(root, "home") == &child && !ramfs_find_file(root, "home"));
     root->dirs[0] = NULL;
@@ -429,4 +494,17 @@ void ramfs_run_tests(void)
     pass("Read integrity");
 
     test_writes(root);
+    if (passed != 36) {
+        return;
+    }
+    test_deletions(root);
+    if (passed != 43) {
+        return;
+    }
+
+    printk("[RAMFS TEST] Files: %u/%u\n", root->file_count, RAMFS_MAX_FILES);
+    printk("[RAMFS TEST] Memory used: %u bytes\n", ramfs_memory_used());
+    printk("[RAMFS TEST] Frame leak: %u\n", initial_frames - pmm_get_free_frames());
+    printk("[RAMFS TEST] Passed: %u/43\n", passed);
+    printk("[RAMFS TEST] SUCCESS\n");
 }

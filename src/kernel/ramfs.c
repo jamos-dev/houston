@@ -126,19 +126,26 @@ bool ramfs_name_valid(const char *name)
     return false;
 }
 
+/* Callers validate dir and name. SIZE_MAX means no matching file. */
+static size_t ramfs_find_file_index(const struct ramfs_dir *dir, const char *name)
+{
+    for (size_t i = 0; i < dir->file_count; ++i) {
+        const struct ramfs_file *file = dir->files[i];
+        if (strncmp(file->name, name, sizeof(file->name)) == 0) {
+            return i;
+        }
+    }
+    return SIZE_MAX;
+}
+
 struct ramfs_file *ramfs_find_file(const struct ramfs_dir *dir, const char *name)
 {
     if (dir == NULL || !ramfs_name_valid(name)) {
         return NULL;
     }
 
-    for (size_t i = 0; i < dir->file_count; ++i) {
-        struct ramfs_file *file = dir->files[i];
-        if (strncmp(file->name, name, sizeof(file->name)) == 0) {
-            return file;
-        }
-    }
-    return NULL;
+    size_t index = ramfs_find_file_index(dir, name);
+    return index == SIZE_MAX ? NULL : dir->files[index];
 }
 
 struct ramfs_dir *ramfs_find_dir(const struct ramfs_dir *dir, const char *name)
@@ -186,6 +193,32 @@ enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name)
     memcpy(file->name, name, strlen(name) + 1);
     dir->files[dir->file_count] = file;
     ++dir->file_count;
+    return RAMFS_OK;
+}
+
+enum ramfs_result ramfs_delete_file(struct ramfs_dir *dir, const char *name)
+{
+    if (!initialized || dir == NULL || name == NULL) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+    if (!ramfs_name_valid(name)) {
+        return RAMFS_ERR_INVALID_NAME;
+    }
+
+    size_t index = ramfs_find_file_index(dir, name);
+    if (index == SIZE_MAX) {
+        return ramfs_find_dir(dir, name) ? RAMFS_ERR_IS_DIRECTORY : RAMFS_ERR_NOT_FOUND;
+    }
+
+    struct ramfs_file *file = dir->files[index];
+    for (size_t i = index; i + 1 < dir->file_count; ++i) {
+        dir->files[i] = dir->files[i + 1];
+    }
+    --dir->file_count;
+    dir->files[dir->file_count] = NULL;
+
+    ramfs_free(file->data, file->capacity);
+    ramfs_free(file, sizeof(*file));
     return RAMFS_OK;
 }
 
