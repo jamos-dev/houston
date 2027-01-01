@@ -348,12 +348,251 @@ static void test_deletions(struct ramfs_dir *root)
     pass("Repeated deletion with spare capacity");
 }
 
+/* Each live test file owns one initial buffer. Heap payloads round up to 8 bytes. */
+static bool tree_memory_ok(size_t dirs, size_t files)
+{
+    heap_stats_t stats;
+    return ramfs_memory_used() == dirs * sizeof(struct ramfs_dir) +
+           files * (sizeof(struct ramfs_file) + RAMFS_INITIAL_CAPACITY) &&
+           pmm_get_free_frames() == initial_frames && heap_get_stats(&stats) &&
+           stats.used_bytes == dirs * 144u + files * (48u + RAMFS_INITIAL_CAPACITY) &&
+           stats.block_count - stats.free_block_count == dirs + 2 * files;
+}
+
+static struct ramfs_dir *add_child(struct ramfs_dir *parent, const char *name)
+{
+    size_t index = parent->dir_count;
+    size_t before = ramfs_memory_used();
+    if (ramfs_create_dir(parent, name) != RAMFS_OK) {
+        return NULL;
+    }
+    struct ramfs_dir *child = ramfs_find_dir(parent, name);
+    if (!child || child->parent != parent || child->dir_count || child->file_count ||
+        parent->dir_count != index + 1 || parent->dirs[index] != child ||
+        ramfs_memory_used() != before + sizeof(*child)) {
+        return NULL;
+    }
+    for (size_t i = 0; i < RAMFS_MAX_DIRS; ++i) {
+        if (child->dirs[i]) {
+            return NULL;
+        }
+    }
+    for (size_t i = 0; i < RAMFS_MAX_FILES; ++i) {
+        if (child->files[i]) {
+            return NULL;
+        }
+    }
+    return child;
+}
+
+static void test_directories(struct ramfs_dir *root)
+{
+    unsigned calls = allocation_calls;
+    CHECK(ramfs_create_dir(NULL, "home") == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(ramfs_create_dir(root, NULL) == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(ramfs_create_dir(root, "..") == RAMFS_ERR_INVALID_NAME);
+    CHECK(ramfs_create_dir(root, "a/b") == RAMFS_ERR_INVALID_NAME);
+    CHECK(allocation_calls == calls && intact(root, 0));
+    pass("Invalid directory arguments");
+
+    struct ramfs_dir *home = add_child(root, "home");
+    CHECK(home && tree_memory_ok(1, 0));
+    CHECK(ramfs_create_dir(root, "home") == RAMFS_ERR_EXISTS);
+    CHECK(ramfs_create_file(root, "home") == RAMFS_ERR_EXISTS);
+    CHECK(root->dir_count == 1 && root->dirs[0] == home && tree_memory_ok(1, 0));
+    pass("Empty directory and duplicate name");
+
+    struct ramfs_dir *system = add_child(root, "system");
+    struct ramfs_dir *docs = add_child(home, "documents");
+    CHECK(system && docs);
+    struct ramfs_dir *user_config = add_child(home, "config");
+    struct ramfs_dir *sys_config = add_child(system, "config");
+    CHECK(user_config && sys_config && user_config != sys_config);
+    CHECK(tree_memory_ok(5, 0));
+    pass("Independent names in sibling directories");
+
+    CHECK(ramfs_create_file(docs, "notes.txt") == RAMFS_OK);
+    struct ramfs_file *notes = ramfs_find_file(docs, "notes.txt");
+    CHECK(notes && write_all(notes, 0, sample, sizeof(sample)));
+    CHECK(ramfs_create_dir(docs, "notes.txt") == RAMFS_ERR_EXISTS);
+    CHECK(!docs->dir_count && tree_memory_ok(5, 1));
+    pass("Directory conflicts with file");
+
+    size_t remaining = RAMFS_MEMORY_LIMIT - ramfs_memory_used();
+    void *reserve = ramfs_test_alloc(remaining);
+    CHECK(reserve && ramfs_memory_used() == RAMFS_MEMORY_LIMIT);
+    calls = allocation_calls;
+    CHECK(ramfs_create_dir(home, "new") == RAMFS_ERR_NO_MEMORY);
+    CHECK(allocation_calls == calls && ramfs_memory_used() == RAMFS_MEMORY_LIMIT);
+    ramfs_test_free(reserve, remaining);
+    CHECK(home->dir_count == 2 && !home->dirs[2] && tree_memory_ok(5, 1));
+    pass("Directory budget failure");
+
+    fail_next = true;
+    CHECK(ramfs_create_dir(home, "new") == RAMFS_ERR_NO_MEMORY);
+    CHECK(!fail_next && allocation_calls == calls + 1);
+    CHECK(home->dir_count == 2 && !home->dirs[2] && tree_memory_ok(5, 1));
+    pass("Directory heap failure");
+
+    struct ramfs_dir *top[RAMFS_MAX_DIRS] = {home, system};
+    top[2] = add_child(root, "tmp");
+    CHECK(top[2]);
+    for (size_t i = 3; i < RAMFS_MAX_DIRS; ++i) {
+        top[i] = add_child(root, names[i]);
+        CHECK(top[i]);
+    }
+    CHECK(ramfs_create_dir(root, "overflow") == RAMFS_ERR_DIR_FULL);
+    CHECK(ramfs_create_dir(root, "home") == RAMFS_ERR_EXISTS);
+    CHECK(root->dir_count == RAMFS_MAX_DIRS && tree_memory_ok(11, 1));
+    pass("Directory capacity and error priority");
+
+    struct ramfs_dir *leaf = top[2];
+    for (size_t depth = 1; depth < RAMFS_MAX_DEPTH; ++depth) {
+        leaf = add_child(leaf, "sub");
+        CHECK(leaf);
+    }
+    CHECK(ramfs_create_dir(leaf, "sub") == RAMFS_ERR_DEPTH_LIMIT);
+    CHECK(!leaf->dir_count && !leaf->dirs[0] && tree_memory_ok(18, 1));
+    pass("Directory depth limit");
+
+    CHECK(ramfs_create_file(leaf, "deep") == RAMFS_OK);
+    struct ramfs_file *deep = ramfs_find_file(leaf, "deep");
+    CHECK(deep && write_all(deep, 0, "data", 4));
+    CHECK(contents_match(deep, "data", 4) && tree_memory_ok(18, 2));
+    pass("File at maximum depth");
+
+    for (size_t i = 0; i < RAMFS_MAX_DIRS; ++i) {
+        CHECK(root->dirs[i] == top[i] && top[i]->parent == root);
+    }
+    for (size_t depth = RAMFS_MAX_DEPTH; depth > 1; --depth) {
+        CHECK(leaf->parent && leaf->parent->dir_count == 1);
+        CHECK(ramfs_find_dir(leaf->parent, "sub") == leaf);
+        leaf = leaf->parent;
+    }
+    CHECK(leaf == top[2] && !root->file_count && !root->parent);
+    CHECK(ramfs_find_dir(home, "documents") == docs && docs->parent == home);
+    CHECK(ramfs_find_dir(home, "config") == user_config && user_config->parent == home);
+    CHECK(ramfs_find_dir(system, "config") == sys_config && sys_config->parent == system);
+    CHECK(ramfs_find_file(docs, "notes.txt") == notes);
+    CHECK(contents_match(notes, sample, sizeof(sample)) && tree_memory_ok(18, 2));
+    pass("Directory tree integrity");
+}
+
+static bool listing_error(const struct ramfs_dir *dir, size_t index,
+                          enum ramfs_result expected)
+{
+    const char *marker = "unchanged";
+    struct ramfs_entry entry = {marker, RAMFS_ENTRY_FILE, SIZE_MAX};
+    return ramfs_get_entry(dir, index, &entry) == expected &&
+           entry.name == marker && entry.type == RAMFS_ENTRY_FILE && entry.size == SIZE_MAX;
+}
+
+/* Walk the two arrays separately to check the public index order. */
+static bool listing_matches(const struct ramfs_dir *dir)
+{
+    size_t index = 0;
+    struct ramfs_entry entry;
+    for (size_t i = 0; i < dir->dir_count; ++i) {
+        if (ramfs_get_entry(dir, index++, &entry) != RAMFS_OK ||
+            entry.type != RAMFS_ENTRY_DIR || entry.name != dir->dirs[i]->name ||
+            entry.size != 0) {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < dir->file_count; ++i) {
+        if (ramfs_get_entry(dir, index++, &entry) != RAMFS_OK ||
+            entry.type != RAMFS_ENTRY_FILE || entry.name != dir->files[i]->name ||
+            entry.size != dir->files[i]->size) {
+            return false;
+        }
+    }
+    return listing_error(dir, index, RAMFS_ERR_NOT_FOUND) &&
+           listing_error(dir, SIZE_MAX, RAMFS_ERR_NOT_FOUND);
+}
+
+static void test_listing(struct ramfs_dir *root)
+{
+    /* The existing root already has directories named a through e. */
+    static const char *const file_names[] = {
+        "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7",
+        "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15"
+    };
+    _Static_assert(sizeof(file_names) / sizeof(file_names[0]) == RAMFS_MAX_FILES,
+                   "Fill all file slots");
+    struct ramfs_dir *home = ramfs_find_dir(root, "home");
+    CHECK(home);
+    struct ramfs_dir *empty = ramfs_find_dir(home, "config");
+    struct ramfs_dir *docs = ramfs_find_dir(home, "documents");
+    CHECK(empty && !empty->file_count && !empty->dir_count && listing_matches(empty));
+    CHECK(listing_error(NULL, 0, RAMFS_ERR_INVALID_ARGUMENT));
+    CHECK(ramfs_get_entry(root, 0, NULL) == RAMFS_ERR_INVALID_ARGUMENT);
+    pass("Empty listing and invalid arguments");
+
+    CHECK(docs && docs->file_count == 1 && !docs->dir_count && listing_matches(docs));
+    CHECK(!root->file_count && root->dir_count == RAMFS_MAX_DIRS && listing_matches(root));
+    pass("Files only and directories only");
+
+    for (size_t i = 0; i < RAMFS_MAX_FILES; ++i) {
+        CHECK(ramfs_create_file(root, file_names[i]) == RAMFS_OK);
+        saved[i] = root->files[i];
+    }
+    CHECK(write_all(saved[0], 0, sample, sizeof(sample)));
+    CHECK(saved[0]->size < saved[0]->capacity);
+    CHECK(root->file_count == RAMFS_MAX_FILES && listing_matches(root));
+    pass("Full mixed listing and index boundaries");
+
+    struct ramfs_dir snapshot = *root;
+    heap_stats_t before, after;
+    CHECK(heap_get_stats(&before));
+    size_t usage = ramfs_memory_used();
+    unsigned calls = allocation_calls;
+    for (unsigned i = 0; i < 64; ++i) {
+        CHECK(listing_matches(root));
+    }
+    CHECK(allocation_calls == calls && ramfs_memory_used() == usage);
+    CHECK(pmm_get_free_frames() == initial_frames && heap_get_stats(&after));
+    CHECK(before.total_bytes == after.total_bytes && before.used_bytes == after.used_bytes &&
+          before.free_bytes == after.free_bytes && before.metadata_bytes == after.metadata_bytes &&
+          before.block_count == after.block_count && before.free_block_count == after.free_block_count);
+    CHECK(root->dir_count == snapshot.dir_count && root->file_count == snapshot.file_count);
+    for (size_t i = 0; i < RAMFS_MAX_DIRS; ++i) {
+        CHECK(root->dirs[i] == snapshot.dirs[i] && root->dirs[i]->parent == root);
+    }
+    for (size_t i = 0; i < RAMFS_MAX_FILES; ++i) {
+        CHECK(root->files[i] == saved[i] && ramfs_find_file(root, file_names[i]) == saved[i]);
+    }
+    CHECK(contents_match(saved[0], sample, sizeof(sample)));
+    pass("Repeated listing without mutation or allocation");
+
+    CHECK(ramfs_delete_file(root, file_names[1]) == RAMFS_OK);
+    CHECK(root->file_count == RAMFS_MAX_FILES - 1 && listing_matches(root));
+    for (size_t i = 1; i < root->file_count; ++i) {
+        CHECK(root->files[i] == saved[i + 1]);
+    }
+    pass("Listing after deletion");
+
+    CHECK(ramfs_create_file(root, file_names[1]) == RAMFS_OK);
+    CHECK(root->file_count == RAMFS_MAX_FILES && listing_matches(root));
+    CHECK(ramfs_find_file(root, file_names[1]) == root->files[RAMFS_MAX_FILES - 1]);
+    pass("Recreated entry at end");
+
+    for (size_t i = 0; i < RAMFS_MAX_FILES; ++i) {
+        CHECK(ramfs_delete_file(root, file_names[i]) == RAMFS_OK);
+    }
+    CHECK(!root->file_count && listing_matches(root) && tree_memory_ok(18, 2));
+    CHECK(contents_match(docs->files[0], sample, sizeof(sample)));
+    pass("Listing cleanup and nested data");
+}
+
 void ramfs_run_tests(void)
 {
     printk("[RAMFS TEST] Starting\n");
     initial_frames = pmm_get_free_frames();
     CHECK(!ramfs_get_root() && !ramfs_memory_used());
     static struct ramfs_dir child = { .name = "home" };
+    CHECK(listing_error(&child, 0, RAMFS_ERR_INVALID_ARGUMENT));
+    CHECK(ramfs_create_dir(&child, "early") == RAMFS_ERR_INVALID_ARGUMENT);
+    CHECK(!child.dir_count && !child.dirs[0]);
     CHECK(ramfs_create_file(&child, "early") == RAMFS_ERR_INVALID_ARGUMENT);
     CHECK(ramfs_delete_file(&child, "early") == RAMFS_ERR_INVALID_ARGUMENT);
     CHECK(!child.file_count && !ramfs_memory_used());
@@ -502,9 +741,18 @@ void ramfs_run_tests(void)
         return;
     }
 
-    printk("[RAMFS TEST] Files: %u/%u\n", root->file_count, RAMFS_MAX_FILES);
+    test_directories(root);
+    if (passed != 53) {
+        return;
+    }
+    test_listing(root);
+    if (passed != 60) {
+        return;
+    }
+    printk("[RAMFS TEST] Root directories: %u/%u\n", root->dir_count, RAMFS_MAX_DIRS);
+    printk("[RAMFS TEST] Root files: %u/%u\n", root->file_count, RAMFS_MAX_FILES);
     printk("[RAMFS TEST] Memory used: %u bytes\n", ramfs_memory_used());
     printk("[RAMFS TEST] Frame leak: %u\n", initial_frames - pmm_get_free_frames());
-    printk("[RAMFS TEST] Passed: %u/43\n", passed);
+    printk("[RAMFS TEST] Passed: %u/60\n", passed);
     printk("[RAMFS TEST] SUCCESS\n");
 }

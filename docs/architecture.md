@@ -1578,3 +1578,94 @@ Run `make run RAMFS_TESTS=1` through GRUB 2. The [RAMFS tests](../src/kernel/tes
 Each of 64 cycles writes 7 bytes into a 16-byte buffer and deletes the file. After deletion `intact(root, 0)` checks empty slots, zero RAMFS usage, one free heap block with no used bytes and the original PMM free frame count. Frame counts alone cannot detect leaks within the mapped heap.
 
 In QEMU at 32, 64 and 128 MiB the standard build reached `Houston>`. All three test runs reported `Files: 0/16`, `Memory used: 0 bytes`, `Frame leak: 0`, `Passed: 43/43` and `SUCCESS`.
+
+<a id="ramfs-create-dir"></a>
+
+### 16.1.8.1. Subdirectory creation contract
+
+[ramfs.h](../include/kernel/ramfs.h) declares this function.
+
+```c
+enum ramfs_result ramfs_create_dir(struct ramfs_dir *parent, const char *name);
+```
+
+Call outside interrupt handlers with IF = 0. Supply a live parent in the RAMFS tree and one readable [name](#ramfs-name). The first matching condition determines the result. Errors leave the tree and memory usage unchanged.
+
+| Result | Condition in check order |
+|---|---|
+| `RAMFS_ERR_INVALID_ARGUMENT` | RAMFS is uninitialized or either argument is NULL |
+| `RAMFS_ERR_INVALID_NAME` | Invalid component, including a path containing a slash |
+| `RAMFS_ERR_EXISTS` | An immediate file or directory has the same case-sensitive name |
+| `RAMFS_ERR_DIR_FULL` | The parent already has 8 subdirectories, independent of its file count |
+| `RAMFS_ERR_DEPTH_LIMIT` | The parent is at depth 8 |
+| `RAMFS_ERR_NO_MEMORY` | The 32 KiB RAMFS budget or the heap cannot accommodate the directory |
+| `RAMFS_OK` | The parent owns a new empty directory |
+
+Count parent links iteratively up to the root (depth 0). A parent at depth 7 can have a child at depth 8. That child may contain files. No stored depth field is needed.
+
+After validation, request `sizeof(struct ramfs_dir)` (140 bytes) via `ramfs_alloc()`. Clear both arrays and counts, copy the name including NUL and set the non-owning parent pointer. Append the initialized child to `parent->dirs` and increment `dir_count`. Look it up with `ramfs_find_dir(parent, name)`.
+
+**Verification.** i686-elf-gcc confirmed the signature, codes 0–8, `RAMFS_ERR_DEPTH_LIMIT = 9` and file and directory sizes of 44 and 140 bytes. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and the existing RAMFS tests passed 43/43. Step 16.1.8.3 added directory creation tests.
+
+<a id="ramfs-create-dir-impl"></a>
+
+### 16.1.8.2. Subdirectory creation
+
+In [ramfs.c](../src/kernel/ramfs.c), `ramfs_dir_depth()` follows at most 8 parent links. This bounds the depth check even if links form a cycle. Callers must still supply a live directory. After validation and allocation, `ramfs_create_dir()` uses a C99 compound literal to set `.parent`. All remaining fields receive zero values. The parent receives the child pointer only after the name has been copied.
+
+**Verification.** Both ELF files contain `ramfs_create_dir`. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and the test build passed 43/43 groups. A separate temporary build checked creation and lookup at depths 1–8, parent links and counts. Eight directories consumed 1120 bytes of the RAMFS budget. Attempting a ninth level returned `RAMFS_ERR_DEPTH_LIMIT` with unchanged memory usage and child count.
+
+<a id="ramfs-dir-tests"></a>
+
+### 16.1.8.3. Directory creation tests
+
+Run `make run RAMFS_TESTS=1` through GRUB 2. The first [RAMFS test](../src/kernel/tests/ramfs_test.c) checks rejection before initialization. After the root is emptied, groups 44–47 check arguments, initial state, name conflicts and independent directories at `/home/config` and `/system/config`. Groups 48–49 exhaust the RAMFS budget so the new directory request never reaches the heap, then simulate one failed `kmalloc()` with budget available.
+
+Groups 50–53 fill all 8 root slots, check duplicate name error priority and extend a chain from `/tmp` to depth 8. A ninth level is rejected, but a file can be written and read at depth 8. The test walks back up the parent links and rereads `/home/documents/notes.txt`.
+
+The tree retains 18 subdirectories, 2 files and 2 buffers. The static root is outside the budget. The `tree_memory_ok()` helper checks RAMFS usage (`18 × 140 + 2 × (44 + 16) = 2640` bytes), 22 allocated heap blocks and their aligned payload excluding headers (`18 × 144 + 2 × (48 + 16) = 2720` bytes). The PMM free frame count must remain unchanged.
+
+In QEMU at 32, 64 and 128 MiB the standard build reached `Houston>` and the test build reported `Passed: 53/53`, `Memory used: 2640 bytes`, `Frame leak: 0` and `SUCCESS`.
+
+<a id="ramfs-get-entry"></a>
+
+### 16.1.9.1. Directory listing contract
+
+[ramfs.h](../include/kernel/ramfs.h) declares a function to retrieve one entry.
+
+```c
+enum ramfs_result ramfs_get_entry(const struct ramfs_dir *dir, size_t index,
+                                  struct ramfs_entry *entry);
+```
+
+The caller keeps the directory and its contents stable throughout enumeration and provides separate writable output outside RAMFS storage. The function leaves the directory unchanged, allocates no memory, and performs no sorting, recursion or console output.
+
+Indices start at zero. Return `dirs[index]` when `index < dir_count`, then use `files[index - dir_count]` when `index < dir_count + file_count`. Each group retains creation order among surviving objects. With two directories and one file, indices 0 and 1 select directories, 2 selects the file and 3 marks the end. The maximum is 24 entries (8 + 16).
+
+| Result | Condition in check order |
+|---|---|
+| `RAMFS_ERR_INVALID_ARGUMENT` | RAMFS is uninitialized or either `dir` or `entry` is `NULL` |
+| `RAMFS_ERR_NOT_FOUND` | Index outside the list, including 0 for an empty directory and `SIZE_MAX` |
+| `RAMFS_OK` | Entry retrieved |
+
+Errors leave the output unchanged. On success, `type` is an `enum ramfs_entry_type`. For `RAMFS_ENTRY_DIR`, `size` is zero. For `RAMFS_ENTRY_FILE`, it holds the file length in bytes at the time of the call. The `name` pointer borrows the object's name without copying it. Do not use the pointer after the object is deleted.
+
+**Verification.** i686-elf-gcc confirmed the signature, 12-byte `struct ramfs_entry`, offsets of `name`, `type`, `size` (0, 4, 8) and unchanged result codes 0–9. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and the existing RAMFS tests passed 53/53. They do not call `ramfs_get_entry()`.
+
+<a id="ramfs-get-entry-impl"></a>
+
+### 16.1.9.2. Indexed entry lookup
+
+In [ramfs.c](../src/kernel/ramfs.c), `ramfs_get_entry()` first checks initialization and pointers. An index below `dir_count` selects a subdirectory. Otherwise it is safe to subtract `dir_count`. The function checks the remaining index against `file_count` before accessing the file array. Even for `SIZE_MAX`, no addition to the index is needed. Both branches write the output only on success. Retrieving one entry takes O(1) time without allocation.
+
+**Verification.** Both ELF files contain `ramfs_get_entry`. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and the test build passed 53/53 groups. A separate temporary build checked a call before initialization, an empty directory, two subdirectories and two files of 0 and 3 bytes. It verified order, types, name pointers and errors for indices 4 and `SIZE_MAX` and for `NULL` arguments. The previous entry survived the errors. The `kmalloc()` call count and RAMFS usage stayed unchanged during enumeration. Step 16.1.9.3 added permanent listing tests.
+
+<a id="ramfs-list-tests"></a>
+
+### 16.1.9.3. Directory listing tests
+
+Run `make run RAMFS_TESTS=1` through GRUB 2. The first [RAMFS test](../src/kernel/tests/ramfs_test.c) checks a call before initialization. Groups 54–56 cover arguments, an empty directory, files only, directories only and all 24 entries of the full root. Indices 0–7 select directories and 8–23 select files `f0`–`f15`. File `f0` holds 7 bytes in a 16-byte buffer. The `listing_matches()` helper compares types, name addresses and sizes. The `listing_error()` helper checks the error code and unchanged output fields, including for the first index past the end and `SIZE_MAX`.
+
+Group 57 lists the root 64 times. Checks cover root arrays and counts, `f0` data, `kmalloc()` calls, RAMFS usage, heap statistics and free PMM frames. Groups 58–60 verify the shift after deleting `f1`, its position at the end after recreation and removal of temporary files followed by rereading the nested `notes.txt`.
+
+In QEMU at 32, 64 and 128 MiB the standard build reached `Houston>` and the test build reported `Passed: 60/60`, `Memory used: 2640 bytes`, `Frame leak: 0` and `SUCCESS`. In [main.c](../src/kernel/core/main.c) successful heap initialization precedes RAMFS startup. A separate `HEAP_TESTS=1` build at 64 MiB passed 13/13 groups with `Frame leak: 0`.

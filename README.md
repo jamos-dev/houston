@@ -89,13 +89,13 @@ make -B RING3_TESTS=1
 qemu-system-i386 -m 64 -kernel build/ring3-tests/houston.elf
 ```
 
-Run the RAMFS [file creation](docs/architecture.md#ramfs-tests), [read](docs/architecture.md#ramfs-read), [write](docs/architecture.md#ramfs-write-tests) and [deletion tests](docs/architecture.md#ramfs-delete-tests) through GRUB 2. Select only one test configuration.
+Run the RAMFS [file creation](docs/architecture.md#ramfs-tests), [read](docs/architecture.md#ramfs-read), [write](docs/architecture.md#ramfs-write-tests), [deletion](docs/architecture.md#ramfs-delete-tests), [directory creation](docs/architecture.md#ramfs-dir-tests) and [listing tests](docs/architecture.md#ramfs-list-tests) through GRUB 2. Select only one test configuration.
 
 ```bash
 make run RAMFS_TESTS=1
 ```
 
-Expect `[RAMFS TEST] Passed: 43/43` and `[RAMFS TEST] SUCCESS`. The kernel halts without starting the shell. After deletion the root is empty, RAMFS usage is zero and the frame count is unchanged.
+Expect `[RAMFS TEST] Passed: 60/60` and `[RAMFS TEST] SUCCESS`. The kernel halts without starting the shell. The test tree retains 18 subdirectories and 2 files (2640 bytes of RAMFS budget). Expect `Frame leak: 0`.
 
 Run the virtual memory manager (VMM) integration tests inside QEMU.
 

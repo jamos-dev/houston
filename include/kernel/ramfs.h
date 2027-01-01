@@ -29,7 +29,8 @@ enum ramfs_result {
     RAMFS_ERR_NO_MEMORY,
     RAMFS_ERR_FILE_TOO_LARGE,
     RAMFS_ERR_NOT_FOUND,
-    RAMFS_ERR_IS_DIRECTORY
+    RAMFS_ERR_IS_DIRECTORY,
+    RAMFS_ERR_DEPTH_LIMIT
 };
 
 /* A new empty file needs only a name. The file owns its data buffer.
@@ -54,6 +55,17 @@ struct ramfs_dir {
     size_t dir_count;
 };
 
+enum ramfs_entry_type {
+    RAMFS_ENTRY_DIR,
+    RAMFS_ENTRY_FILE
+};
+
+struct ramfs_entry {
+    const char *name; /* Borrowed until the listed object is deleted. */
+    enum ramfs_entry_type type;
+    size_t size; /* File length in bytes, zero for directories. */
+};
+
 /* Initialize once at boot. Repeated calls return false without changing RAMFS. */
 bool ramfs_init(void);
 
@@ -75,9 +87,22 @@ struct ramfs_file *ramfs_find_file(const struct ramfs_dir *dir, const char *name
 struct ramfs_dir *ramfs_find_dir(const struct ramfs_dir *dir, const char *name);
 bool ramfs_entry_exists(const struct ramfs_dir *dir, const char *name);
 
+/* List direct children by zero-based index, directories before files, each
+ * in array order. Keep dir stable and provide writable output outside RAMFS.
+ * Uninitialized RAMFS or NULL arguments yield RAMFS_ERR_INVALID_ARGUMENT.
+ * Out-of-range indices yield RAMFS_ERR_NOT_FOUND. Errors leave entry intact. */
+enum ramfs_result ramfs_get_entry(const struct ramfs_dir *dir, size_t index,
+                                  struct ramfs_entry *entry);
+
 /* Create an empty file in a live directory after RAMFS initialization.
  * Call with IRQs disabled outside interrupt handlers. Errors leave dir intact. */
 enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name);
+
+/* Create one empty subdirectory in a live parent after RAMFS initialization.
+ * Pass a single name with IRQs disabled outside interrupt handlers.
+ * A parent at RAMFS_MAX_DEPTH cannot have subdirectories.
+ * Errors leave the tree and memory usage unchanged. */
+enum ramfs_result ramfs_create_dir(struct ramfs_dir *parent, const char *name);
 
 /* Delete one file by name in a live directory with IRQs disabled outside
  * interrupt handlers. Success invalidates all pointers to the file and its

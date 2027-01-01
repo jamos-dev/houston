@@ -89,13 +89,13 @@ make -B RING3_TESTS=1
 qemu-system-i386 -m 64 -kernel build/ring3-tests/houston.elf
 ```
 
-Запусти тесты [создания](docs/ru/architecture.md#ramfs-tests), [чтения](docs/ru/architecture.md#ramfs-read), [записи](docs/ru/architecture.md#ramfs-write-tests) и [удаления файлов RAMFS](docs/ru/architecture.md#ramfs-delete-tests) через GRUB 2. Выбирай только одну тестовую конфигурацию.
+Запусти тесты [создания](docs/ru/architecture.md#ramfs-tests), [чтения](docs/ru/architecture.md#ramfs-read), [записи](docs/ru/architecture.md#ramfs-write-tests), [удаления файлов RAMFS](docs/ru/architecture.md#ramfs-delete-tests), [создания подкаталогов](docs/ru/architecture.md#ramfs-dir-tests) и [перечисления записей](docs/ru/architecture.md#ramfs-list-tests) через GRUB 2. Выбирай только одну тестовую конфигурацию.
 
 ```bash
 make run RAMFS_TESTS=1
 ```
 
-Ожидаются `[RAMFS TEST] Passed: 43/43` и `[RAMFS TEST] SUCCESS`. Ядро останавливается без запуска Shell. После удаления корень пуст, расход RAMFS и утечка кадров равны нулю.
+Ожидаются `[RAMFS TEST] Passed: 60/60` и `[RAMFS TEST] SUCCESS`. Ядро останавливается без запуска Shell. В тестовом дереве остаются 18 подкаталогов и 2 файла (2640 байт бюджета RAMFS). Ожидается `Frame leak: 0`.
 
 Запусти интеграционные тесты менеджера виртуальной памяти (VMM) в QEMU.
 

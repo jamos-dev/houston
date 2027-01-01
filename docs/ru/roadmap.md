@@ -46,7 +46,7 @@
 
 ### Следующий этап
 
-Этап 15 завершён. См. [результаты приёмки Ring 3, TSS и системных вызовов](architecture.md#stage15-acceptance). В 16.1.1 определена [структура файла RAMFS](architecture.md#ramfs-file). В 16.1.2 определена [структура каталога](architecture.md#ramfs-dir). В 16.1.3 определены [ограничения RAMFS](architecture.md#ramfs-limits). В 16.1.4.1 инициализирован [корень RAMFS](architecture.md#ramfs-root). В 16.1.4.2 реализована [проверка имени](architecture.md#ramfs-name). В 16.1.4.3 реализован [поиск объекта в каталоге](architecture.md#ramfs-lookup). В 16.1.4.4 реализован [учёт памяти RAMFS](architecture.md#ramfs-memory). В 16.1.4.5 реализовано [создание пустого файла](architecture.md#ramfs-create-file). В 16.1.4.6 завершена [проверка создания файлов](architecture.md#ramfs-tests). В 16.1.5 реализовано [чтение файла](architecture.md#ramfs-read). В 16.1.6.1 определены [правила записи](architecture.md#ramfs-write). В 16.1.6.2 реализовано [расширение буфера](architecture.md#ramfs-growth). В 16.1.6.3 реализована [запись данных](architecture.md#ramfs-write-data). В 16.1.6.4 завершена [проверка записи и чтения](architecture.md#ramfs-write-tests). В 16.1.7.1 определены [правила удаления файла](architecture.md#ramfs-delete). В 16.1.7.2 реализовано [удаление файла](architecture.md#ramfs-delete-impl). В 16.1.7.3 завершена [проверка удаления и возврата памяти](architecture.md#ramfs-delete-tests). Далее — простые каталоги.
+Этап 15 завершён. См. [результаты приёмки Ring 3, TSS и системных вызовов](architecture.md#stage15-acceptance). В 16.1.1 определена [структура файла RAMFS](architecture.md#ramfs-file). В 16.1.2 определена [структура каталога](architecture.md#ramfs-dir). В 16.1.3 определены [ограничения RAMFS](architecture.md#ramfs-limits). В 16.1.4.1 инициализирован [корень RAMFS](architecture.md#ramfs-root). В 16.1.4.2 реализована [проверка имени](architecture.md#ramfs-name). В 16.1.4.3 реализован [поиск объекта в каталоге](architecture.md#ramfs-lookup). В 16.1.4.4 реализован [учёт памяти RAMFS](architecture.md#ramfs-memory). В 16.1.4.5 реализовано [создание пустого файла](architecture.md#ramfs-create-file). В 16.1.4.6 завершена [проверка создания файлов](architecture.md#ramfs-tests). В 16.1.5 реализовано [чтение файла](architecture.md#ramfs-read). В 16.1.6.1 определены [правила записи](architecture.md#ramfs-write). В 16.1.6.2 реализовано [расширение буфера](architecture.md#ramfs-growth). В 16.1.6.3 реализована [запись данных](architecture.md#ramfs-write-data). В 16.1.6.4 завершена [проверка записи и чтения](architecture.md#ramfs-write-tests). В 16.1.7.1 определены [правила удаления файла](architecture.md#ramfs-delete). В 16.1.7.2 реализовано [удаление файла](architecture.md#ramfs-delete-impl). В 16.1.7.3 завершена [проверка удаления и возврата памяти](architecture.md#ramfs-delete-tests). В 16.1.8.1 определены [правила создания подкаталога](architecture.md#ramfs-create-dir). В 16.1.8.2 реализовано [создание подкаталогов](architecture.md#ramfs-create-dir-impl). В 16.1.8.3 пройдены [тесты создания подкаталогов](architecture.md#ramfs-dir-tests). В 16.1.9.1 определён [интерфейс перечисления записей](architecture.md#ramfs-get-entry). В 16.1.9.2 реализовано [получение записи по индексу](architecture.md#ramfs-get-entry-impl). В 16.1.9.3 пройдены [тесты перечисления](architecture.md#ramfs-list-tests). Подраздел 16.1 завершён. Далее — общий интерфейс 16.2.
 
 ---
 
@@ -757,9 +757,15 @@ C используется для:
   - [x] 16.1.7.1. Определить интерфейс и правила удаления файла.
   - [x] 16.1.7.2. Реализовать удаление файла.
   - [x] 16.1.7.3. Проверить удаление и освобождение памяти в интеграционных тестах.
-- [ ] Реализовать простые каталоги.
-- [ ] Реализовать listing.
-- [ ] Использовать heap только после проверки его стабильности.
+- [x] 16.1.8. Реализовать простые каталоги.
+  - [x] 16.1.8.1. Определить интерфейс и правила создания подкаталога.
+  - [x] 16.1.8.2. Реализовать `ramfs_create_dir()`.
+  - [x] 16.1.8.3. Проверить создание подкаталогов в интеграционных тестах.
+- [x] 16.1.9. Реализовать перечисление содержимого каталога.
+  - [x] 16.1.9.1. Определить интерфейс и правила перечисления записей.
+  - [x] 16.1.9.2. Реализовать `ramfs_get_entry()`.
+  - [x] 16.1.9.3. Проверить перечисление записей в интеграционных тестах.
+- [x] Использовать heap только после проверки его стабильности.
 
 ### 16.2. Общий интерфейс
 

@@ -168,6 +168,36 @@ bool ramfs_entry_exists(const struct ramfs_dir *dir, const char *name)
     return ramfs_find_file(dir, name) != NULL || ramfs_find_dir(dir, name) != NULL;
 }
 
+enum ramfs_result ramfs_get_entry(const struct ramfs_dir *dir, size_t index,
+                                  struct ramfs_entry *entry)
+{
+    if (!initialized || dir == NULL || entry == NULL) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+
+    if (index < dir->dir_count) {
+        *entry = (struct ramfs_entry){
+            .name = dir->dirs[index]->name,
+            .type = RAMFS_ENTRY_DIR,
+            .size = 0
+        };
+        return RAMFS_OK;
+    }
+
+    index -= dir->dir_count;
+    if (index >= dir->file_count) {
+        return RAMFS_ERR_NOT_FOUND;
+    }
+
+    const struct ramfs_file *file = dir->files[index];
+    *entry = (struct ramfs_entry){
+        .name = file->name,
+        .type = RAMFS_ENTRY_FILE,
+        .size = file->size
+    };
+    return RAMFS_OK;
+}
+
 enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name)
 {
     if (!initialized || dir == NULL || name == NULL) {
@@ -193,6 +223,47 @@ enum ramfs_result ramfs_create_file(struct ramfs_dir *dir, const char *name)
     memcpy(file->name, name, strlen(name) + 1);
     dir->files[dir->file_count] = file;
     ++dir->file_count;
+    return RAMFS_OK;
+}
+
+/* Stop at the limit: deeper parents cannot accept a child either. */
+static size_t ramfs_dir_depth(const struct ramfs_dir *dir)
+{
+    size_t depth = 0;
+    while (depth < RAMFS_MAX_DEPTH && dir->parent != NULL) {
+        dir = dir->parent;
+        ++depth;
+    }
+    return depth;
+}
+
+enum ramfs_result ramfs_create_dir(struct ramfs_dir *parent, const char *name)
+{
+    if (!initialized || parent == NULL || name == NULL) {
+        return RAMFS_ERR_INVALID_ARGUMENT;
+    }
+    if (!ramfs_name_valid(name)) {
+        return RAMFS_ERR_INVALID_NAME;
+    }
+    if (ramfs_entry_exists(parent, name)) {
+        return RAMFS_ERR_EXISTS;
+    }
+    if (parent->dir_count >= RAMFS_MAX_DIRS) {
+        return RAMFS_ERR_DIR_FULL;
+    }
+    if (ramfs_dir_depth(parent) >= RAMFS_MAX_DEPTH) {
+        return RAMFS_ERR_DEPTH_LIMIT;
+    }
+
+    struct ramfs_dir *child = ramfs_alloc(sizeof(*child));
+    if (child == NULL) {
+        return RAMFS_ERR_NO_MEMORY;
+    }
+
+    *child = (struct ramfs_dir){ .parent = parent };
+    memcpy(child->name, name, strlen(name) + 1);
+    parent->dirs[parent->dir_count] = child;
+    ++parent->dir_count;
     return RAMFS_OK;
 }
 
