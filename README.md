@@ -100,7 +100,10 @@ Use `make debug-disk` to start QEMU with the same disk and the CPU paused. In GD
 [ATA] LBA28 supported
 [ATA] Sectors: 32768
 [ATA] Capacity: 16 MiB
+[FAT16] Invalid boot signature
 ```
+
+A blank image has no [boot signature](docs/architecture.md#fat16-bpb). This message is expected. Boot continues without formatting the disk.
 
 Type `clear` to clear the screen. A new prompt appears in the top left corner. Typing `clear abc` prints `Usage: clear` without clearing the screen.
 

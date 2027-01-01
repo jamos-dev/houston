@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document covers the kernel through step 17.1.8. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through step 17.2.7.7. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -170,7 +170,7 @@ All project headers share one search root, `-Iinclude`. For example, `src/arch/i
 5. `multiboot_init()` validates the boot data. The kernel then calls `multiboot_print_info()`, `multiboot_print_mmap()` and `multiboot_print_modules()`. These functions access physical addresses before paging starts.
 6. `pmm_init()` parses the memory map and reserves occupied ranges. `paging_init()` obtains frames for the directory and first table from the PMM, sets up both initial mappings, enables paging and verifies recursive access.
 7. Only the `VMM_TESTS=1` build calls `vmm_run_tests()`. A failed test halts the kernel before heap setup.
-8. All builds call `heap_init()`, `user_stack_init()` and `thread_init()` in order and halt on failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `ramfs_init()` before `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0, enables interrupts, calls `ata_init()` and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
+8. All builds call `heap_init()`, `user_stack_init()` and `thread_init()` in order and halt on failure. Only `HEAP_TESTS=1` runs `heap_run_tests()` after successful heap setup. Only the standard kernel calls `ramfs_init()` before `keyboard_init()` and, on success, calls `shell_init()`, unmasks IRQ0, enables interrupts, calls `ata_init()`, checks the BPB and layout on success and starts `shell_run()`. Test builds end in `cpu_halt()`. If Multiboot, PMM or paging initialization fails, the kernel prints diagnostics and halts early.
 
 ### Shell line buffer (13.1.1)
 
@@ -503,7 +503,7 @@ At step 13.2.5.2 a temporary QEMU build with 64 MiB simulated a busy buffer via 
 
 ### PS/2 keyboard input
 
-In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, initializes the line, unmasks IRQ0, enables interrupts, calls `ata_init()` and starts the shell loop. The masks are 0xFC/0xFF.
+In the standard build [keyboard_init()](../src/drivers/input/keyboard.c) runs once with IF clear. It discards up to 32 pending bytes, registers the callback and unmasks IRQ1. A status of 0xFF or more pending data at the limit causes a fatal stop with IF clear. Firmware must already have configured scanning and interrupts. After success the kernel prints `[PS/2] IRQ1 ready`, initializes the line, unmasks IRQ0, enables interrupts, calls `ata_init()`, checks the BPB and layout on success and starts the shell loop. The masks are 0xFC/0xFF.
 
 IRQ1 wakes the CPU. IDT[0x21] leads through `pic_stub_1` and `pic_handler()` to `keyboard_handler()`. It reads status at 0x64, consumes at most one byte at 0x60 when OBF is set and discards AUX or erroneous input. The dispatcher sends one master EOI. IRET restores IF and the return address. On wakeup this points just past HLT. The [keyboard decision](decisions/ps2_keyboard.md) describes debugging and limits. Neither memory test build links the driver.
 
@@ -2020,3 +2020,174 @@ The [Makefile](../Makefile) target `disk` creates a zero-filled 16 MiB RAW file 
 Both `run-disk` and `debug-disk` depend on `disk` and `iso`. They attach the writable image to the [primary master](#ata-pio) and boot GRUB from CD-ROM. Debug mode pauses the CPU and listens on `127.0.0.1:1234`. Standard `run` and `debug` omit the disk. See the [launch instructions](../README.md).
 
 In an isolated build a marker at byte 1048576 survived repeated creation, cleanup and rebuilding. In headless QEMU, `run` reported no disk. Both disk targets reached `Houston>` with 32768 sectors, after resuming the paused VM for debugging. The image contents remained unchanged.
+
+<a id="fat16-choice"></a>
+
+## 17.2.1. FAT16 selection
+
+The [test disk](#test-disk) will use [FAT16](decisions/fat16.md). The first milestone covers reading files from the root via [ATA PIO](#ata-read). Boot checks the [BPB](#fat16-bpb) and [volume geometry](#fat16-layout). The image remains blank and the shell uses RAMFS.
+
+<a id="fat16-bpb"></a>
+
+## 17.2.3.1. Boot sector and BPB
+
+In a normal boot, [kernel_main()](../src/kernel/core/main.c) calls [fat16_read_bpb()](../src/kernel/fat16.c) only after ATA identification succeeds. The reader calls `ata_read_sector(0, sector)` once. It checks bytes 510–511 for `55 AA` and decodes the [BPB fields](specs/fat16.md) using byte loads in `read_le16()` and `read_le32()`. The [fat16_bpb structure](../include/kernel/fat16.h) stores layout parameters in native form. Exactly one of the two sector totals must be nonzero. Its value must fit the device. Hidden sectors must be zero.
+
+The function returns `FAT16_ERR_INVALID_ARGUMENT` for NULL, `FAT16_ERR_IO` on ATA failure, `FAT16_ERR_SIGNATURE` for missing signature bytes and `FAT16_ERR_BPB` for invalid or unsupported parameters. Only `FAT16_OK` updates the output. This does not establish FAT type, validate region boundaries or mount a volume. The shell still uses RAMFS.
+
+QEMU reached the shell without a disk, with blank and reversed-signature sectors, with a 3-sector cluster and with a simulated read failure. Synthetic BPBs produced 32768 and 131072 sectors from the 16-bit and 32-bit fields respectively. A separate host test with an ATA stub checked all 256 cluster-size byte values and unchanged output on errors.
+
+<a id="fat16-layout"></a>
+
+## 17.2.3.2. FAT16 geometry
+
+After reading the BPB, [check_fat16_geometry()](../src/kernel/core/main.c) calls [fat16_compute_layout()](../src/kernel/fat16.c). It rechecks the fields against the current ATA capacity without reading more sectors. Only success updates [struct fat16_layout](../include/kernel/fat16.h). The fields describe the first FAT, fixed root and data area in sectors, plus the number of complete data clusters.
+
+The [layout formulas](specs/fat16.md) use 32-bit unsigned arithmetic. At most 255 copies of 65535 sectors and 65535 root entries of 32 bytes fit these calculations. Before advancing each start offset, the driver checks the remaining volume space. A region overrun or no complete data cluster yields `FAT16_ERR_LAYOUT`.
+
+Counts below 4085 or at least 65525 yield `FAT16_ERR_FAT12_RANGE` or `FAT16_ERR_FAT32_RANGE`. These results classify a count only. A FAT32 BPB with zero FAT16 size already fails the field check. Each FAT copy must hold the cluster count plus two reserved entries or the result is `FAT16_ERR_FAT_TOO_SMALL`.
+
+In QEMU the 16 MiB example produced FAT LBA 1, root LBA 65 (32 sectors), data LBA 97 and 8167 clusters. The shell started even with invalid geometry. A separate host test checked counts 1–65526, exact and insufficient FAT capacity, maximum field values and unchanged output on errors. Geometry alone cannot validate FAT contents or directory entries.
+
+<a id="fat16-cluster-lba"></a>
+
+## 17.2.3.3. First sector of a cluster
+
+[fat16_cluster_to_lba()](../src/kernel/fat16.c) takes the [BPB, layout, cluster number and output pointer](../include/kernel/fat16.h). It repeats the [layout calculation](#fat16-layout) and compares all five fields. Calculation errors propagate to the caller. A mismatch returns `FAT16_ERR_LAYOUT`. No disk sectors are read.
+
+NULL, numbers 0 and 1, values starting at `0xFFF0` and numbers beyond the volume return `FAT16_ERR_INVALID_ARGUMENT`. Only success stores `data_start + (cluster - 2) * sectors_per_cluster`. The index `cluster - 2` is below the number of complete clusters, so the product fits the data area and the last sector of the cluster is below `total_sectors`.
+
+A temporary QEMU build checked all 8167 addresses on the test volume. Cluster 2 spans LBA 97–100 and cluster 8168 spans LBA 32761–32764. Sectors 32765–32767 cannot form a full cluster. A host test covered all 65536 values of a 16-bit cluster number, `UINT32_MAX`, NULL, corruption of each layout field and unchanged output on errors.
+
+<a id="fat16-entry"></a>
+
+## 17.2.3.4. Reading one FAT entry
+
+[fat16_read_entry()](../src/kernel/fat16.c) shares cluster and layout validation with [fat16_cluster_to_lba()](#fat16-cluster-lba). Supply a data cluster and a writable [struct fat16_entry](../include/kernel/fat16.h) with IRQ0 enabled. Invalid inputs cause no disk access. The caller receives a result only after all checks pass.
+
+FAT slots 0 and 1 occupy space, so the byte offset is `cluster * 2`. For cluster 300 in the [example volume](specs/fat16.md), offset 600 selects byte 88 in LBA 2 and 34. The reader reuses a single 512-byte buffer, comparing only the requested little-endian word. An ATA failure returns `FAT16_ERR_IO`. Different raw values return `FAT16_ERR_FAT_MISMATCH`, even if both mean EOC.
+
+On `FAT16_OK`, inspect `kind` before using `value`. Only `FAT16_ENTRY_NEXT` names a valid data cluster. FREE, RESERVED, BAD and EOC describe markers. A link beyond the volume returns `FAT16_ERR_INVALID_LINK`. The function does not follow links or detect cycles.
+
+A temporary QEMU build checked entries 2, 255, 256, 300 and 8168, all marker classes, a mismatched copy, an invalid link and injected ATA failures in each copy. A host test with an ATA stub checked all 65536 word values for 1, 2 and 3 FAT copies. Normal boot still stops the FAT16 checks after geometry validation.
+
+<a id="fat16-chain"></a>
+
+## 17.2.3.5. Validating a file cluster chain
+
+[fat16_validate_chain()](../src/kernel/fat16.c) takes the [BPB, layout, first cluster and file size in bytes](../include/kernel/fat16.h). Call it with IRQ0 enabled and a stable FAT. It checks the layout even for an empty file, which requires first cluster 0 and no FAT reads. For a nonempty file the first cluster must be a valid data cluster.
+
+For positive sizes, `1 + (file_size - 1) / cluster_bytes` rounds up without overflowing at `UINT32_MAX`. If this exceeds the volume cluster count, the file cannot fit. Otherwise the loop reads at most that many [entries](#fat16-entry), comparing the copies at every step. Only EOC on the expected last cluster succeeds. A 5000-byte file with 2048-byte clusters needs three entries, for example `13 → 300 → 8168 → EOC`.
+
+| Result | Reason |
+|---|---|
+| `FAT16_ERR_CHAIN_SHORT` | File cannot fit or EOC occurs too early |
+| `FAT16_ERR_CHAIN_LONG` | The expected last cluster links to another cluster, including a cycle |
+| `FAT16_ERR_INVALID_LINK` | Invalid start or link, free, reserved or bad cluster |
+| `FAT16_ERR_FAT_MISMATCH`, `FAT16_ERR_IO` | Copies disagree or a sector read fails |
+
+In a stable FAT, revisiting a cluster repeats the same links forever. A cycle cannot reach EOC, so the length bound rejects it without recursion, allocation or a visited set. The result does not distinguish cycles from excess allocation. No file data is read.
+
+A temporary QEMU build checked empty, single, contiguous and fragmented chains, early EOC, extra links, cycles, invalid markers, copy mismatch and an injected ATA timeout. A host test covered 625 small chain and size combinations, all eight EOC values and a chain of 8167 clusters with and without a cycle. Both full walks used 16334 sector reads across two FAT copies.
+
+<a id="fat16-root-entry"></a>
+
+## 17.2.3.6. Reading one root directory entry
+
+[fat16_read_root_entry()](../src/kernel/fat16.c) takes the BPB, layout, zero-based physical slot index and a writable [struct fat16_dir_entry](../include/kernel/fat16.h). Call with IRQ0 enabled. After validating the layout, the function requires `index < root_entries`, even when the last sector has padding. It reads one sector at `root_start + index / 16` via ATA and decodes the [32-byte record](specs/fat16.md) at offset `(index % 16) * 32`. Errors leave the output unchanged.
+
+On `FAT16_OK`, check `kind`. A sequential caller must stop at `FAT16_DIR_END` (0x00) or the slot limit. The function does not scan earlier slots. Skip `FAT16_DIR_DELETED` (0xE5), `FAT16_DIR_LFN`, `FAT16_DIR_VOLUME` and `FAT16_DIR_UNSUPPORTED`. The latter covers unsupported short names, including the OEM escape 0x05, invalid attribute combinations and a nonzero high cluster word on a short file or directory entry.
+
+The raw attributes are preserved. For `FAT16_DIR_FILE` and `FAT16_DIR_SUBDIR`, the result includes the low cluster word, byte size and a NUL-terminated ASCII name. The decoder trims the base and extension independently and inserts a dot only for a nonempty extension. It does not validate the cluster chain.
+
+A temporary QEMU build read HELLO.TXT, README and LONGNAME.BIN from a synthetic root, including slots 15 and 16 across LBA 65 and 66. It also checked a subdirectory, markers and an injected ATA timeout. A host test covered all 512 slots, 32 base and extension length combinations and a 17-slot root. Normal boot still checks only the BPB and layout.
+
+<a id="fat16-find"></a>
+
+## 17.2.4. File lookup in the FAT16 root
+
+[fat16_find_file()](../src/kernel/fat16.c) takes the BPB, layout, one NUL-terminated ASCII name and a writable [fat16_dir_entry](../include/kernel/fat16.h). IRQ0 must be enabled. Supply a base of 1–8 characters and optionally a dot followed by 1–3 extension characters. Empty parts, spaces, extra dots, paths and unsupported characters return `FAT16_ERR_INVALID_NAME` before disk I/O. NULL pointers return `FAT16_ERR_INVALID_ARGUMENT`.
+
+After checking the layout the function reads each required root sector once. It shares the [slot decoder](#fat16-root-entry) with indexed access. Only regular files qualify. The key for `hello.txt` is `HELLO   TXT`. Comparison folds ASCII letters to uppercase on both sides and covers all 11 bytes. The first match returns `FAT16_OK` and the decoded on-disk name, attributes, first cluster and size. No chain or file data is read.
+
+The end marker or slot limit returns `FAT16_ERR_NOT_FOUND` if no file matched. An ATA failure returns `FAT16_ERR_IO`. All errors preserve the output. The shell still uses RAMFS.
+
+A temporary QEMU build found HELLO.TXT, README and LONGNAME.BIN, rejected prefix matches and ignored a record after the end marker. A host test covered all 512 positions, 32 name length combinations, an empty root, padding beyond slot 17 in a 17-entry root and an injected failure in each of 32 sectors.
+
+<a id="fat16-read-file"></a>
+
+## 17.2.5. Reading a complete root file
+
+[fat16_read_file()](../src/kernel/fat16.c) takes the [BPB, layout, ASCII 8.3 name, buffer, capacity and byte counter](../include/kernel/fat16.h). Use a stable volume with IRQ0 enabled. The required counter must be separate from the buffer and inputs. It starts at zero. A NULL buffer is allowed only with zero capacity. An empty file with first cluster 0 succeeds in that case.
+
+After [lookup](#fat16-find), insufficient space returns `FAT16_ERR_BUFFER_TOO_SMALL`. The driver [validates the chain](#fat16-chain) before reading data. On either failure the buffer stays intact. During the second pass the driver converts [clusters to LBA](#fat16-cluster-lba) and reads sectors through ATA. It rereads FAT links between clusters to avoid storing the chain. A 512-byte scratch buffer lets the driver copy only the remaining file bytes without appending NUL. On a late error, `bytes_read` counts the valid prefix. Check for `FAT16_OK` before using the result as a complete file.
+
+A temporary QEMU build checked binary files of 0, 1, 511, 512, 513, 2047, 2048, 2049 and 5000 bytes. The last file used clusters 13, 300 and 8168. An injected failure at LBA 1291 left 3072 bytes copied. A host test injected failure at each of the 21 sector reads for this file, including directory and FAT reads, and verified the untouched suffix. The shell still uses RAMFS.
+
+<a id="fat16-write-file"></a>
+
+## 17.2.6.2. Same-size overwrite
+
+[fat16_write_file()](../src/kernel/fat16.c) checks the [contract](specs/fat16.md#fat16-overwrite) before writing an existing root file. It checks the read-only bit, exact size and entire cluster chain. The second pass shares advance_cluster() with the reader. A partial final sector requires a 512-byte stack buffer to preserve its suffix. Only successful [ata_write_sector()](#ata-write) calls including cache flush count towards bytes_written. A failed sector may have changed. There is no rollback. The caller needs exclusive access and chains without shared clusters. Normal boot performs no FAT16 writes.
+
+A temporary QEMU test covered all nine sizes in the specification. After restart, readback and the full 16 MiB image matched expectations, including both FATs and the root directory. For 5000 bytes across clusters 13 → 300 → 8168, the last 120 bytes of sector 32762 stayed intact. An injected link read failure during the second pass left 2048 confirmed bytes. A final sector read, write or flush failure left 4608. Invalid arguments, missing or read-only files, size mismatches, short chains, loops and differing FAT copies caused no writes.
+
+<a id="fat16-free-slot"></a>
+
+## 17.2.7.2. Finding a free root slot
+
+[fat16_find_free_root_slot()](../include/kernel/fat16.h) implements the [name and slot check](specs/fat16.md#fat16-create-delete). With IRQ0 enabled, scan_root() reads each root sector once through ATA. It remembers the first deleted slot (0xE5) but keeps checking live names until 0x00 or root_entries. Without a deleted slot, 0x00 itself is available. Padding never counts.
+
+Unlike [file lookup](#fat16-find), the check compares all live short names, including directories and labels, ignoring ASCII case. A match returns FAT16_ERR_NAME_EXISTS, a live long-name entry FAT16_ERR_LFN and an exhausted root FAT16_ERR_ROOT_FULL. Only success sets the zero-based index. It does not reserve the slot. Keep exclusive access through creation.
+
+A temporary QEMU test used six 16 MiB images with 17 root slots. It checked conflicts after deletion, a full root, a live long name, a second-sector read failure, the last slot and an end marker before stale data. All images remained byte-identical.
+
+<a id="fat16-free-space"></a>
+
+## 17.2.7.3. Checking space for a new file
+
+[fat16_check_free_space()](../include/kernel/fat16.h) validates the layout and shares clusters_for_size() with chain validation. Zero bytes need no clusters. Otherwise 1 + (size - 1) / cluster_bytes rounds up without overflow. A request larger than the data area returns FAT16_ERR_NO_SPACE without reading the FAT.
+
+With IRQ0 enabled and a stable volume, scan valid cluster numbers from 2 in ascending order. [fat16_read_entry()](#fat16-entry) checks all copies for each visited entry. Count only zero words. Stop at the first error or as soon as enough space is found. Exhaustion returns FAT16_ERR_NO_SPACE. Success neither reserves clusters nor checks the unvisited suffix or [root slot](#fat16-free-slot).
+
+Six disposable QEMU images remained byte-identical. Tests covered fragmented space, exhaustion, a copy mismatch, a read failure, the last free cluster and an invalid link. Without caching, reaching cluster 8168 took 16334 sector reads for two copies.
+
+<a id="fat16-write-entry"></a>
+
+## 17.2.7.4. Updating one FAT word
+
+[fat16_write_entry()](../include/kernel/fat16.h) requires exclusive access and IRQ0 enabled. [fat16_read_entry()](#fat16-entry) validates the cluster and compares its word across every copy before any writes. Bad and reserved markers are protected. The 32-bit input must be zero, another valid data cluster or EOC (0xFFF8–0xFFFF). Invalid links return FAT16_ERR_INVALID_LINK. An unchanged value needs no write. The caller must prevent longer cycles and shared chains.
+
+For each copy, read its own sector, replace the two little-endian bytes at (2 × cluster) mod 512, then [write and flush](#ata-write). Stop at the first I/O error with FAT16_ERR_IO. No rollback. Inspect all copies before further writes.
+
+Six temporary QEMU images passed full byte comparisons. Entries 255 and 256 tested opposite sides of a sector boundary. A deliberately different neighboring word stayed intact. Preflight read failure and mismatch caused no writes. A first flush error or second-pass read failure on copy two left only copy one changed. An injected status error after the second transfer left both copies changed. These outcomes depend on when the device fails.
+
+<a id="fat16-allocate-chain"></a>
+
+## 17.2.7.5. Allocating and initializing a chain
+
+[fat16_allocate_chain()](../include/kernel/fat16.h) takes the BPB, layout, source buffer, byte count and a separate output pointer. Keep IRQ0 enabled and hold exclusive access throughout creation. After the [space check](#fat16-free-space), an empty file returns cluster 0 without writes and permits a null buffer. Otherwise scan free clusters again in ascending order. Write and flush every data sector, zeroing unused bytes through the end of the last cluster. [Set EOC](#fat16-write-entry) (0xFFFF) in every copy before linking the previous cluster to this one. The loop retains the first and previous cluster numbers without allocating a list.
+
+Only success updates the output. The caller still needs to publish the directory entry. Until then even a complete chain is unreachable. After a late error inspect the volume before further writes. There is no rollback.
+
+A temporary QEMU harness compared nine complete 16 MiB images against expected bytes. Test sizes were 0, 2048, 2049 and 5000 bytes. With 2048-byte clusters, 5000 bytes used 2 → 5 → 9 → EOC and 1144 bytes of zero padding. A shortage or preflight mismatch caused no writes. Tests injected read, write and flush failures. A read failure after write 13 left FAT[2] equal to 5 in the first copy and 0xFFFF in the second. The root stayed unchanged.
+
+<a id="fat16-create-file"></a>
+
+## 17.2.7.6. Creating a root file
+
+[fat16_create_file()](../include/kernel/fat16.h) accepts the BPB, layout, ASCII 8.3 name, source buffer and byte count. Keep IRQ0 enabled and hold exclusive access throughout. A null buffer requires zero size. After [finding a free slot](#fat16-free-slot), prepare its sector in memory and [allocate the chain](#fat16-allocate-chain). The new entry stores the uppercase padded name, archive bit, first cluster and size. Dates default to 1980-01-01 and times to zero. Empty files start at cluster 0.
+
+When replacing the end marker, clear the following slot's first byte if the slot exists. Include this change in the same sector write or flush the following sector first. Reusing a deleted slot leaves the next slot alone. Publish the directory entry last. See the [failure rules](specs/fat16.md#fat16-create-delete). Inspect the volume before retrying after an I/O error.
+
+A temporary QEMU harness compared nine full 16 MiB images. NEW.TXT survived restart with all 5000 bytes across clusters 2 → 5 → 9. Empty files exercised deleted slots, same-sector end markers and the final root slot. Invalid names, duplicates, a full root and insufficient space caused no writes. A failed read of the next directory sector left an unreachable chain. Injected final write status and flush errors left the entry visible despite FAT16_ERR_IO.
+
+<a id="fat16-delete-file"></a>
+
+## 17.2.7.7. Deleting a root file
+
+[fat16_delete_file()](../include/kernel/fat16.h) accepts the BPB, layout and ASCII 8.3 name. Require IRQ0, exclusive access and disjoint chains. The root scan returns the regular file and its slot, checking through the end for live long names and duplicate matching files. Reject read-only files and [validate the chain](#fat16-chain) before writing.
+
+Set only the first name byte to 0xE5 and flush the sector. For each cluster save the next link if needed, then [clear the current word](#fat16-write-entry) in all copies. Empty files need only the directory change. Data sectors remain readable until reused. On error stop and inspect the volume. A late failure can leave unreachable clusters or inconsistent FAT copies.
+
+A temporary QEMU test compared eleven full 16 MiB images. The deleted file stayed absent after restart. A new file reused slot 16 and cluster 2. Tests covered empty files, read-only files, a long name after the target, short and cyclic chains, conflicting copies and injected ATA failures. A directory flush error prevented all FAT writes.

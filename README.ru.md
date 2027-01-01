@@ -100,7 +100,10 @@ Houston>
 [ATA] LBA28 supported
 [ATA] Sectors: 32768
 [ATA] Capacity: 16 MiB
+[FAT16] Invalid boot signature
 ```
+
+На пустом образе сообщение об отсутствии [сигнатуры](docs/ru/architecture.md#fat16-bpb) ожидаемо. Загрузка продолжается без форматирования.
 
 Введите `clear`, чтобы очистить экран. Новое приглашение появится в левом верхнем углу. При вводе `clear abc` Shell выведет `Usage: clear` и сохранит текст на экране.
 

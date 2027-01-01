@@ -109,7 +109,7 @@ TEST_LDFLAGS := --wrap=pmm_alloc_frame --wrap=vmm_map_page
 OBJ_DIR := build/vmm-tests/obj
 KERNEL_ELF := build/vmm-tests/houston.elf
 else
-C_SRCS += $(KERNEL_DIR)/ramfs.c $(KERNEL_DIR)/fs.c
+C_SRCS += $(KERNEL_DIR)/ramfs.c $(KERNEL_DIR)/fs.c $(KERNEL_DIR)/fat16.c
 C_SRCS += $(DRIVER_DIR)/input/keyboard.c $(DRIVER_DIR)/ata.c
 C_SRCS += $(KERNEL_DIR)/shell/shell.c
 endif
