@@ -845,7 +845,15 @@ C используется для:
   - [x] 17.2.7.5. Выделить и заполнить [цепочку кластеров](architecture.md#fat16-allocate-chain).
   - [x] 17.2.7.6. Реализовать [создание файла в корне](architecture.md#fat16-create-file).
   - [x] 17.2.7.7. Реализовать [удаление файла из корня](architecture.md#fat16-delete-file).
-- [ ] Подключить FS к shell.
+- [x] 17.2.8. Подключить FAT16 к Shell.
+  - [x] 17.2.8.1. Спроектировать [команды fat](specs/fat16.md#fat16-shell).
+  - [x] 17.2.8.2. Реализовать команду [`fat info`](architecture.md#fat16-info) для чтения геометрии тома.
+  - [x] 17.2.8.3. Вывести список файлов корня командой [`fat ls`](architecture.md#fat16-ls).
+  - [x] 17.2.8.4. Показать содержимое файла командой [`fat cat`](architecture.md#fat16-cat).
+  - [x] 17.2.8.5. Создать пустой файл командой [`fat touch`](architecture.md#fat16-touch).
+  - [x] 17.2.8.6. Создать текстовый файл командой [`fat create`](architecture.md#fat16-create).
+  - [x] 17.2.8.7. Перезаписать файл без изменения размера командой [`fat write`](architecture.md#fat16-write).
+  - [x] 17.2.8.8. Удалить файл из корня командой [`fat rm`](architecture.md#fat16-rm).
 
 ### 17.3. Проверка
 

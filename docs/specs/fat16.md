@@ -158,3 +158,43 @@ Find the regular file, reject read-only files and validate the entire chain befo
 Stop on the first I/O error, including flush failure. No automatic retry or rollback. A failed operation may leave allocated clusters unreachable, copies inconsistent or the directory change already visible. Stop using the image for writes until checked. Ordering alone cannot prevent torn sectors.
 
 On fresh QEMU images test 0, 1, 2048 and 2049 bytes with 2048-byte clusters, including fragmented free space. Restart after creation and deletion. Compare both FATs, root and data with expected images. Exercise a full root, insufficient clusters, deleted slots before duplicate names, end markers at sector boundaries and the last root slot. Expect no writes on preflight rejection. Inject failures at each write and flush, then inspect the image and verify no later writes.
+
+<a id="fat16-shell"></a>
+
+## 17.2.8.1. Shell command design
+
+[`fat info`](../architecture.md#fat16-info), [`fat ls`](../architecture.md#fat16-ls), [`fat cat`](../architecture.md#fat16-cat), [`fat touch`](../architecture.md#fat16-touch), [`fat create`](../architecture.md#fat16-create), [`fat write`](../architecture.md#fat16-write) and [`fat rm`](../architecture.md#fat16-rm) are implemented. Keep existing RAMFS commands and absolute paths unchanged. Dispatch the exact lowercase word `fat` from the [Shell](../../src/kernel/shell/shell.c) to the [FAT16 API](../../include/kernel/fat16.h). Never fall back to RAMFS. Use one case-insensitive ASCII 8.3 root name without a path. Show usage for a missing or unknown subcommand or wrong argument count before disk access.
+
+| Syntax | Behavior |
+|---|---|
+| `fat info` | Print total sectors, bytes per sector, sectors per cluster, FAT count, root entries, root and data LBAs and cluster count. Geometry only. |
+| `fat ls` | Call fat16_read_root_entry() up to root_entries or FAT16_DIR_END. Print regular file names and byte sizes. Skip other entries. |
+| `fat cat <name>` | Use fat16_read_file() with a 4096-byte static Shell buffer. Reject larger files without partial output. Display exactly bytes_read bytes as text, replacing nonprintable bytes except LF with a dot. Keep the prompt on a new line. |
+| `fat touch <name>` | Create an empty file with fat16_create_file(). An existing name is an error. |
+| `fat create <name> <text...>` | Create a new file from one or more words with fat16_create_file(). |
+| `fat write <name> <text...>` | Call fat16_write_file() on an existing writable file of exactly the supplied byte length. |
+| `fat rm <name>` | Call fat16_delete_file() on a writable regular file. Data sectors are not erased. |
+
+The line limit is 127 printable ASCII bytes and 16 tokens including `fat`, leaving at most 13 text words. Join them with one space. Quotes are literal. Store neither NUL nor an implicit newline. Use create for initial text. A zero-byte file made by touch cannot grow with write.
+
+### Disk access and errors
+
+Run in Shell thread context with exclusive access and IRQ0 enabled for ATA timeouts. For each valid invocation check ata_sector_count() first. Zero means unavailable. Otherwise call fat16_read_bpb() and fat16_compute_layout() afresh. Never probe again, format or repair automatically. Report invalid signature, unsupported BPB, invalid layout or FAT type and undersized FAT separately from a missing disk. A valid layout does not verify every chain.
+
+Use English diagnostics. Distinguish invalid names, missing files, collisions, read-only files, size mismatch, unsupported long names, buffer limit, full root and insufficient clusters. Identify FAT disagreement, invalid links, short or long chains and I/O failures. Treat invalid API arguments as internal errors. Stop on failure, report the confirmed byte count for a failed overwrite and never retry automatically. After an uncertain mutation, block further Shell writes until restart and inspect the image before reuse. A failed operation may already have changed metadata.
+
+### Acceptance plan
+
+Use only disposable QEMU images. Check missing, blank and valid disks, usage errors and unchanged RAMFS behavior. Verify that info, ls and cat leave the image identical. Check cat at 4096 and 4097 bytes. Run these commands on a valid image with both names unused.
+
+```text
+fat info
+fat touch EMPTY.TXT
+fat create TEST.TXT Hello
+fat ls
+fat cat TEST.TXT
+fat write TEST.TXT World
+fat write TEST.TXT Longer
+```
+
+The last command must fail without changing World. Restart QEMU on the same image and verify `fat cat TEST.TXT` displays World. Run `fat rm TEST.TXT` and verify the name disappears while EMPTY.TXT remains. Inject a late write error and verify that further mutations are blocked.

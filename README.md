@@ -82,6 +82,13 @@ Available commands:
   cat    - Display file contents
   ls     - List directory contents
   rm     - Remove a file
+  fat info - Show FAT16 volume geometry
+  fat ls   - List FAT16 root files
+  fat cat <name> - Display a FAT16 file (up to 4096 bytes)
+  fat touch <name> - Create an empty FAT16 file
+  fat create <name> <text...> - Create a FAT16 text file
+  fat write <name> <text...> - Overwrite a FAT16 file of the same size
+  fat rm <name> - Delete a FAT16 file
   reboot - Restart the system
   halt   - Halt the CPU
 Houston> test
@@ -91,7 +98,19 @@ Usage: help
 Houston>
 ```
 
-The default launch attaches only the ISO. Expect `[ATA] No device detected`. To boot with the [test IDE disk](docs/architecture.md#test-disk), use `make run-disk` (`gmake run-disk` on macOS). It creates a blank 16 MiB RAW image at `build/disk.img` if missing. Use `make disk` to create it without launching QEMU. The image survives restarts and `make clean`. The shell still uses RAMFS.
+The default launch attaches only the ISO. Expect `[ATA] No device detected`. To boot with the [test IDE disk](docs/architecture.md#test-disk), use `make run-disk` (`gmake run-disk` on macOS). It creates a blank 16 MiB RAW image at `build/disk.img` if missing. Use `make disk` to create it without launching QEMU. The image survives restarts and `make clean`. Existing file commands still use RAMFS. Run [`fat info`](docs/architecture.md#fat16-info) to read FAT16 geometry. Without a disk expect `Error: ATA disk unavailable`. A blank disk returns `Error: Invalid boot signature`.
+
+Run [`fat ls`](docs/architecture.md#fat16-ls) to list regular FAT16 root files and their sizes. With no files the prompt returns immediately. Plain `ls` still lists RAMFS.
+
+Run [`fat cat HELLO.TXT`](docs/architecture.md#fat16-cat) to display a root file. ASCII 8.3 names are case-insensitive. Files must fit in 4096 bytes. Nonprintable bytes except LF appear as dots.
+
+On a disposable FAT16 image, run [`fat touch TEST.TXT`](docs/architecture.md#fat16-touch), then `fat ls`. Expect an empty TEST.TXT. Repeating the command for an existing name returns an error. This command modifies the image. Inspect it before restarting after an I/O failure during creation.
+
+On a disposable FAT16 image with the name available, run [`fat create HELLO.TXT Hello Houston!`](docs/architecture.md#fat16-create), then `fat cat HELLO.TXT`. The text occupies 14 bytes. Words are joined with one space. Repeating the command leaves the existing file intact.
+
+To overwrite this test file, run [`fat write HELLO.TXT Hello Houston?`](docs/architecture.md#fat16-write), then `fat cat HELLO.TXT`. The joined text must still occupy 14 bytes. The command cannot create or resize a file.
+
+To delete the file created above from the disposable image, run [`fat rm HELLO.TXT`](docs/architecture.md#fat16-rm). Deletion is immediate without confirmation. Check with `fat ls`. Clusters are freed without erasing their contents. Plain `rm /path` operates on RAMFS.
 
 Use `make debug-disk` to start QEMU with the same disk and the CPU paused. In GDB run `target remote 127.0.0.1:1234`, then `continue`. Expect the following output when booting with the disk.
 

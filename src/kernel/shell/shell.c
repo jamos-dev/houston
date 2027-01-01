@@ -4,12 +4,14 @@
 #include "kernel/shell/shell.h"
 #include "kernel/console/printk.h"
 #include "kernel/fs.h"
+#include "kernel/fat16.h"
 #include "kernel/memory/heap.h"
 #include "kernel/memory/pmm.h"
 #include "lib/string.h"
 #include "arch/i386/cpu.h"
 #include "arch/i386/pit.h"
 #include "arch/i386/reboot.h"
+#include "drivers/ata.h"
 #include "drivers/input/keyboard.h"
 #include "drivers/video/vga.h"
 
@@ -139,6 +141,13 @@ static void shell_cmd_help(int argc)
     printk("  cat    - Display file contents\n");
     printk("  ls     - List directory contents\n");
     printk("  rm     - Remove a file\n");
+    printk("  fat info - Show FAT16 volume geometry\n");
+    printk("  fat ls   - List FAT16 root files\n");
+    printk("  fat cat <name> - Display a FAT16 file (up to 4096 bytes)\n");
+    printk("  fat touch <name> - Create an empty FAT16 file\n");
+    printk("  fat create <name> <text...> - Create a FAT16 text file\n");
+    printk("  fat write <name> <text...> - Overwrite a FAT16 file of the same size\n");
+    printk("  fat rm <name> - Delete a FAT16 file\n");
     printk("  reboot - Restart the system\n");
     printk("  halt   - Halt the CPU\n");
 }
@@ -219,6 +228,21 @@ static void shell_cmd_touch(int argc, char **argv)
     shell_print_fs_error(fs_create(argv[1]));
 }
 
+/* Replacing each run of spaces with one cannot exceed the parsed line.
+ * Return the payload length without adding a terminator. */
+static size_t shell_join_words(int count, char **words, char text[SHELL_LINE_SIZE])
+{
+    size_t length = 0;
+    for (int i = 0; i < count; ++i) {
+        if (i)
+            text[length++] = ' ';
+        size_t word_length = strlen(words[i]);
+        memcpy(text + length, words[i], word_length);
+        length += word_length;
+    }
+    return length;
+}
+
 static void shell_cmd_write(int argc, char **argv)
 {
     if (argc < 3) {
@@ -226,23 +250,8 @@ static void shell_cmd_write(int argc, char **argv)
         return;
     }
 
-    /* Join words before writing so an allocation failure cannot leave a prefix. */
     char text[SHELL_LINE_SIZE];
-    size_t length = 0;
-    for (int i = 2; i < argc; ++i) {
-        size_t word_length = strlen(argv[i]);
-        size_t separator = i > 2 ? 1u : 0u;
-        if (separator + word_length > sizeof(text) - length) {
-            printk("Error: Command line too long\n");
-            return;
-        }
-        if (separator) {
-            text[length++] = ' ';
-        }
-        memcpy(text + length, argv[i], word_length);
-        length += word_length;
-    }
-
+    size_t length = shell_join_words(argc - 2, argv + 2, text);
     size_t written;
     shell_print_fs_error(fs_write(argv[1], 0, text, length, &written));
 }
@@ -318,6 +327,159 @@ static void shell_cmd_rm(int argc, char **argv)
     shell_print_fs_error(fs_remove(argv[1]));
 }
 
+static void shell_fat_ls(const struct fat16_bpb *bpb, const struct fat16_layout *layout)
+{
+    for (uint32_t i = 0; i < bpb->root_entries; ++i) {
+        struct fat16_dir_entry entry;
+        if (fat16_read_root_entry(bpb, layout, i, &entry) != FAT16_OK) {
+            printk("Error: Cannot read FAT16 root directory\n");
+            return;
+        }
+        if (entry.kind == FAT16_DIR_END)
+            break;
+        if (entry.kind != FAT16_DIR_FILE)
+            continue;
+
+        printk("%s", entry.name);
+        /* The name array has room for a full 8.3 name and one separator. */
+        for (size_t column = strlen(entry.name); column < sizeof(entry.name); ++column)
+            vga_putchar(' ');
+        printk("%u bytes\n", entry.size);
+    }
+}
+
+static enum fat16_result shell_fat_cat(const struct fat16_bpb *bpb,
+                                        const struct fat16_layout *layout,
+                                        const char *name)
+{
+    /* The Shell is the only caller. Keep the whole file off the kernel stack. */
+    static uint8_t buffer[4096];
+    uint32_t count;
+    enum fat16_result result = fat16_read_file(bpb, layout, name, buffer,
+                                                sizeof(buffer), &count);
+    if (result != FAT16_OK)
+        return result;
+
+    for (uint32_t i = 0; i < count; ++i) {
+        uint8_t ch = buffer[i];
+        if (ch != '\n' && (ch < ' ' || ch > '~'))
+            ch = '.';
+        vga_putchar((char)ch);
+    }
+    if (count && buffer[count - 1] != '\n')
+        vga_putchar('\n');
+    return FAT16_OK;
+}
+
+static void shell_cmd_fat(int argc, char **argv)
+{
+    bool info = argc == 2 && strncmp(argv[1], "info", sizeof("info")) == 0;
+    bool list = argc == 2 && strncmp(argv[1], "ls", sizeof("ls")) == 0;
+    bool cat = argc == 3 && strncmp(argv[1], "cat", sizeof("cat")) == 0;
+    bool touch = argc == 3 && strncmp(argv[1], "touch", sizeof("touch")) == 0;
+    bool create = argc >= 4 && strncmp(argv[1], "create", sizeof("create")) == 0;
+    bool overwrite = argc >= 4 && strncmp(argv[1], "write", sizeof("write")) == 0;
+    bool remove = argc == 3 && strncmp(argv[1], "rm", sizeof("rm")) == 0;
+    bool modifying = touch || create || overwrite || remove;
+    if (!info && !list && !cat && !modifying) {
+        printk("Usage: fat info | fat ls | fat cat <name> | fat touch <name> | fat rm <name>\n");
+        printk("       fat create <name> <text...> | fat write <name> <text...>\n");
+        return;
+    }
+    static bool writes_blocked;
+    if (modifying && writes_blocked) {
+        printk("Error: FAT16 writes blocked until restart\n");
+        return;
+    }
+    if (!ata_sector_count()) {
+        printk("Error: ATA disk unavailable\n");
+        return;
+    }
+
+    /* Read current geometry with PIT interrupts enabled for ATA timeouts. */
+    struct fat16_bpb bpb;
+    struct fat16_layout layout;
+    enum fat16_result result = fat16_read_bpb(&bpb);
+    if (result == FAT16_OK)
+        result = fat16_compute_layout(&bpb, &layout);
+
+    if (modifying && result == FAT16_OK) {
+        char text[SHELL_LINE_SIZE];
+        size_t length = 0;
+        if (create || overwrite)
+            length = shell_join_words(argc - 3, argv + 3, text);
+        uint32_t written = 0;
+        if (remove) {
+            result = fat16_delete_file(&bpb, &layout, argv[2]);
+        } else if (overwrite) {
+            result = fat16_write_file(&bpb, &layout, argv[2], text, length, &written);
+        } else {
+            result = fat16_create_file(&bpb, &layout, argv[2], create ? text : NULL, length);
+        }
+        if (result == FAT16_OK)
+            return;
+        /* An I/O error can follow a completed transfer, even when no
+         * bytes were confirmed. Do not retry on an uncertain volume. */
+        if (result == FAT16_ERR_IO) {
+            writes_blocked = true;
+            if (overwrite)
+                printk("Confirmed bytes written: %u of %u\n", written, (unsigned)length);
+            printk("Error: FAT16 I/O failure. Check disk before restart\n");
+            return;
+        }
+    }
+
+    bool reading_file = cat && result == FAT16_OK;
+    if (reading_file) {
+        result = shell_fat_cat(&bpb, &layout, argv[2]);
+        if (result == FAT16_OK)
+            return;
+    }
+
+    const char *message;
+    switch (result) {
+    case FAT16_OK:
+        if (list) {
+            shell_fat_ls(&bpb, &layout);
+            return;
+        }
+        printk("Filesystem: FAT16\n");
+        printk("Total sectors: %u\n", bpb.total_sectors);
+        printk("Bytes per sector: %u\n", (unsigned)bpb.bytes_per_sector);
+        printk("Sectors per cluster: %u\n", (unsigned)bpb.sectors_per_cluster);
+        printk("FAT copies: %u\n", (unsigned)bpb.fat_count);
+        printk("Root entries: %u\n", (unsigned)bpb.root_entries);
+        printk("Root LBA: %u\n", layout.root_start);
+        printk("Data LBA: %u\n", layout.data_start);
+        printk("Clusters: %u\n", layout.cluster_count);
+        return;
+    case FAT16_ERR_IO:
+        message = reading_file ? "Cannot read FAT16 file" : "Cannot read boot sector";
+        break;
+    case FAT16_ERR_INVALID_NAME:  message = "Invalid FAT16 name"; break;
+    case FAT16_ERR_READ_ONLY:     message = "FAT16 file is read-only"; break;
+    case FAT16_ERR_SIZE_MISMATCH: message = "Text must match the file size"; break;
+    case FAT16_ERR_NAME_EXISTS:   message = "FAT16 name already exists"; break;
+    case FAT16_ERR_NO_SPACE:      message = "Not enough free FAT16 clusters"; break;
+    case FAT16_ERR_ROOT_FULL:     message = "FAT16 root directory full"; break;
+    case FAT16_ERR_LFN:           message = "Long FAT16 names unsupported"; break;
+    case FAT16_ERR_NOT_FOUND:     message = "File not found"; break;
+    case FAT16_ERR_BUFFER_TOO_SMALL: message = "File exceeds 4096 bytes"; break;
+    case FAT16_ERR_FAT_MISMATCH:  message = "FAT copies disagree"; break;
+    case FAT16_ERR_INVALID_LINK:  message = "Invalid cluster link"; break;
+    case FAT16_ERR_CHAIN_SHORT:   message = "Cluster chain too short"; break;
+    case FAT16_ERR_CHAIN_LONG:    message = "Cluster chain too long"; break;
+    case FAT16_ERR_SIGNATURE:     message = "Invalid boot signature"; break;
+    case FAT16_ERR_BPB:           message = "Invalid or unsupported BPB"; break;
+    case FAT16_ERR_LAYOUT:        message = "Invalid volume layout"; break;
+    case FAT16_ERR_FAT12_RANGE:   message = "Cluster count in FAT12 range"; break;
+    case FAT16_ERR_FAT32_RANGE:   message = "Cluster count in FAT32 range"; break;
+    case FAT16_ERR_FAT_TOO_SMALL: message = "FAT too small for cluster count"; break;
+    default:                      message = "Internal FAT16 error"; break;
+    }
+    printk("Error: %s\n", message);
+}
+
 static void shell_cmd_reboot(int argc)
 {
     if (argc != 1) {
@@ -373,6 +535,8 @@ static void shell_execute(int argc, char **argv)
         shell_cmd_ls(argc, argv);
     } else if (strncmp(argv[0], "rm", sizeof("rm")) == 0) {
         shell_cmd_rm(argc, argv);
+    } else if (strncmp(argv[0], "fat", sizeof("fat")) == 0) {
+        shell_cmd_fat(argc, argv);
     } else if (strncmp(argv[0], "reboot", sizeof("reboot")) == 0) {
         shell_cmd_reboot(argc);
     } else if (strncmp(argv[0], "halt", sizeof("halt")) == 0) {

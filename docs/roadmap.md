@@ -845,7 +845,15 @@ Verification criteria
   - [x] 17.2.7.5. Allocate and initialize a [cluster chain](architecture.md#fat16-allocate-chain).
   - [x] 17.2.7.6. Implement [root file creation](architecture.md#fat16-create-file).
   - [x] 17.2.7.7. Implement [root file deletion](architecture.md#fat16-delete-file).
-- [ ] Connect the file system to the shell.
+- [x] 17.2.8. Connect FAT16 to the Shell.
+  - [x] 17.2.8.1. Design the [fat commands](specs/fat16.md#fat16-shell).
+  - [x] 17.2.8.2. Implement [`fat info`](architecture.md#fat16-info) to read volume geometry.
+  - [x] 17.2.8.3. List root files with [`fat ls`](architecture.md#fat16-ls).
+  - [x] 17.2.8.4. Display a file with [`fat cat`](architecture.md#fat16-cat).
+  - [x] 17.2.8.5. Create an empty file with [`fat touch`](architecture.md#fat16-touch).
+  - [x] 17.2.8.6. Create a text file with [`fat create`](architecture.md#fat16-create).
+  - [x] 17.2.8.7. Overwrite a file without resizing it using [`fat write`](architecture.md#fat16-write).
+  - [x] 17.2.8.8. Delete a root file with [`fat rm`](architecture.md#fat16-rm).
 
 ### 17.3. Verification
 

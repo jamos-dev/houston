@@ -82,6 +82,13 @@ Available commands:
   cat    - Display file contents
   ls     - List directory contents
   rm     - Remove a file
+  fat info - Show FAT16 volume geometry
+  fat ls   - List FAT16 root files
+  fat cat <name> - Display a FAT16 file (up to 4096 bytes)
+  fat touch <name> - Create an empty FAT16 file
+  fat create <name> <text...> - Create a FAT16 text file
+  fat write <name> <text...> - Overwrite a FAT16 file of the same size
+  fat rm <name> - Delete a FAT16 file
   reboot - Restart the system
   halt   - Halt the CPU
 Houston> test
@@ -91,7 +98,19 @@ Usage: help
 Houston>
 ```
 
-Обычный запуск подключает только ISO. Сообщение `[ATA] No device detected` ожидаемо. Для загрузки с [тестовым IDE-диском](docs/ru/architecture.md#test-disk) выполни `make run-disk` (на macOS — `gmake run-disk`). Команда автоматически создаёт пустой RAW-образ `build/disk.img` размером 16 МиБ при его отсутствии. Для создания без запуска используй `make disk`. Образ сохраняется между запусками и при `make clean`. Shell по-прежнему работает с RAMFS.
+Обычный запуск подключает только ISO. Сообщение `[ATA] No device detected` ожидаемо. Для загрузки с [тестовым IDE-диском](docs/ru/architecture.md#test-disk) выполни `make run-disk` (на macOS — `gmake run-disk`). Команда автоматически создаёт пустой RAW-образ `build/disk.img` размером 16 МиБ при его отсутствии. Для создания без запуска используй `make disk`. Образ сохраняется между запусками и при `make clean`. Прежние файловые команды работают с RAMFS. Для чтения геометрии FAT16 выполни [`fat info`](docs/ru/architecture.md#fat16-info). Без диска ожидается `Error: ATA disk unavailable`. На пустом диске команда вернёт `Error: Invalid boot signature`.
+
+Команда [`fat ls`](docs/ru/architecture.md#fat16-ls) показывает имена и размеры обычных файлов в корне FAT16. Если файлов нет, сразу возвращается приглашение. Команда `ls` по-прежнему выводит содержимое RAMFS.
+
+Для просмотра файла из корня выполни [`fat cat HELLO.TXT`](docs/ru/architecture.md#fat16-cat). Имя ASCII 8.3 можно вводить в любом регистре. Максимальный размер файла — 4096 байт. Непечатные байты, кроме LF, отображаются точками.
+
+На одноразовом образе с FAT16 выполни [`fat touch TEST.TXT`](docs/ru/architecture.md#fat16-touch), затем `fat ls`. Появится пустой файл TEST.TXT. Повторный вызов для занятого имени вернёт ошибку. Команда изменяет образ. При ошибке ввода-вывода во время создания проверь образ перед перезапуском.
+
+На одноразовом образе FAT16 с незанятым именем выполни [`fat create HELLO.TXT Hello Houston!`](docs/ru/architecture.md#fat16-create), затем `fat cat HELLO.TXT`. Текст занимает 14 байт. Между словами сохраняется один пробел. Повторный вызов не заменяет файл.
+
+Для перезаписи этого тестового файла выполни [`fat write HELLO.TXT Hello Houston?`](docs/ru/architecture.md#fat16-write), затем `fat cat HELLO.TXT`. Размер после объединения слов должен остаться равным 14 байтам. Команда не создаёт файл и не меняет его длину.
+
+Чтобы удалить созданный выше файл с одноразового образа, выполни [`fat rm HELLO.TXT`](docs/ru/architecture.md#fat16-rm). Команда выполняется сразу, без подтверждения. Проверь результат через `fat ls`. Кластеры освобождаются без стирания данных. Команда `rm /path` работает с RAMFS.
 
 Команда `make debug-disk` запускает QEMU с тем же диском и приостановленным процессором. В GDB выполни `target remote 127.0.0.1:1234`, затем `continue`. Ожидаемый вывод при загрузке с диском
 

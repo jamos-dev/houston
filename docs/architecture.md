@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document covers the kernel through step 17.2.7.7. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through step 17.2.8.8. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -2191,3 +2191,61 @@ A temporary QEMU harness compared nine full 16 MiB images. NEW.TXT survived rest
 Set only the first name byte to 0xE5 and flush the sector. For each cluster save the next link if needed, then [clear the current word](#fat16-write-entry) in all copies. Empty files need only the directory change. Data sectors remain readable until reused. On error stop and inspect the volume. A late failure can leave unreachable clusters or inconsistent FAT copies.
 
 A temporary QEMU test compared eleven full 16 MiB images. The deleted file stayed absent after restart. A new file reused slot 16 and cluster 2. Tests covered empty files, read-only files, a long name after the target, short and cyclic chains, conflicting copies and injected ATA failures. A directory flush error prevented all FAT writes.
+
+<a id="fat16-info"></a>
+
+## 17.2.8.2. FAT16 geometry in the Shell
+
+The help command lists [`fat info`](specs/fat16.md#fat16-shell). In the [Shell](../src/kernel/shell/shell.c), shell_cmd_fat() checks the exact subcommand and argument count first. A zero ata_sector_count() means the disk is unavailable. Otherwise, with IRQ0 enabled for ATA timeouts, fat16_read_bpb() reads LBA 0 afresh and fat16_compute_layout() validates geometry. The command neither checks chains nor writes to disk.
+
+QEMU checks covered a missing disk, blank image, invalid BPB, undersized FAT, FAT12 range, invalid layout and valid FAT16 geometry. The 16 MiB example reported root LBA 65, data LBA 97 and 8167 clusters. Hashes of all six images stayed unchanged. Tests also covered help, syntax errors and RAMFS touch, write and cat.
+
+<a id="fat16-ls"></a>
+
+## 17.2.8.3. Listing FAT16 root files
+
+The `fat ls` command takes no arguments and shares the [fat info](#fat16-info) geometry check. shell_fat_ls() reads [root entries](#fat16-root-entry) by index until FAT16_DIR_END or root_entries. For FAT16_DIR_FILE it prints the short name and byte size in directory order. It skips directories, volume labels, deleted, long-name and unsupported entries. Chains are not checked. On failure the partial listing remains visible followed by an error and the prompt.
+
+QEMU checks covered an empty root, crossing a sector boundary, a full 17-slot root, skipping data after the end marker and an injected second-sector read failure. Image hashes stayed unchanged.
+
+<a id="fat16-cat"></a>
+
+## 17.2.8.4. Displaying a FAT16 file
+
+After geometry validation, `fat cat <name>` calls shell_fat_cat(). It [reads the entire file](#fat16-read-file) into a static 4096-byte Shell buffer off the kernel stack. Only on success does it send printable ASCII and LF to vga_putchar(), replacing other bytes with dots. The byte count controls output, so an embedded NUL cannot terminate it. A nonempty file without a final LF gets a newline before the prompt.
+
+QEMU checks covered empty and binary files, a fragmented 4096-byte file, rejection at 4097 bytes, invalid and missing names, short and cyclic chains, an invalid link and conflicting FAT copies. An injected ATA failure in the second cluster produced no partial file output. Image hashes stayed unchanged.
+
+<a id="fat16-touch"></a>
+
+## 17.2.8.5. Creating an empty FAT16 file
+
+After argument and geometry checks, `fat touch <name>` calls [fat16_create_file()](#fat16-create-file) with a null buffer and size 0. No clusters are allocated. Success returns directly to the prompt. An existing name, a full root and live long names produce distinct errors.
+
+Creation returns FAT16_ERR_IO for both early read failures and late write failures. On either result the Shell blocks further FAT16 writes until restart. Inspect the image first. This guard applies only to the Shell. Reads remain possible if ATA stays online.
+
+In QEMU, TEST.TXT survived restart. Tests covered deleted slot reuse, duplicate names, a full root, syntax errors and RAMFS. After an injected error following a completed write, `fat ls` showed the file and the next `fat touch` was blocked. Full images matched expected bytes.
+
+<a id="fat16-create"></a>
+
+## 17.2.8.6. Creating a FAT16 text file
+
+The command `fat create <name> <text...>` requires 1 to 13 text words. The shell_join_words() helper shared with RAMFS write joins words with one space. Joining cannot increase the input length, so the result fits a 128-byte line buffer. Pass the exact byte count to [fat16_create_file()](#fat16-create-file) without NUL or a trailing newline. Creation I/O failures trigger the same write guard as [fat touch](#fat16-touch).
+
+In QEMU, TEST.TXT retained all 13 bytes of `hello houston` after restart. Tests covered lines of 127 and 128 bytes, 13 and 14 words, a duplicate, a full root and insufficient clusters. An injected error after the directory write blocked both creation commands. Images matched expected bytes.
+
+<a id="fat16-write"></a>
+
+## 17.2.8.7. Overwriting a FAT16 file from the Shell
+
+The command `fat write <name> <text...>` joins words as in [fat create](#fat16-create) and passes the text to [fat16_write_file()](#fat16-write-file). It requires an existing writable file of exactly the same size. The input line limit keeps the text shorter than one sector. On an I/O failure during overwrite the Shell reports the confirmed byte count and blocks FAT16 write, create and touch until restart. Inspect the image before reuse.
+
+In QEMU, TEST.TXT contained `hello earth` instead of `hello world` after restart. The other 501 sector bytes, directory and both FAT copies stayed intact. Tests covered shorter and longer text, read-only and missing files, a cycle and FAT disagreement. An injected error after the sector write left the new text readable with 0 of 11 bytes confirmed.
+
+<a id="fat16-rm"></a>
+
+## 17.2.8.8. Deleting a FAT16 file from the Shell
+
+The command `fat rm <name>` takes one ASCII 8.3 name and calls [fat16_delete_file()](#fat16-delete-file) after geometry validation. Success returns to the prompt. The file disappears from the directory and its data stays on disk until the clusters are reused. An I/O error during deletion blocks FAT16 touch, create, write and rm in the Shell until restart. Check the image before further writes.
+
+In QEMU, deleting the 5000-byte TEST.TXT freed clusters 2, 5 and 9 in both FAT copies. The file stayed absent after restart. NEW.TXT reused its slot and cluster 2 while KEEP.TXT remained intact. An injected error after the directory write hid the name but left the chain allocated. All four modifying commands were blocked. Images matched expected bytes.
