@@ -15,7 +15,9 @@
 #include "kernel/memory/user_stack.h"
 #include "kernel/thread.h"
 #include "arch/i386/paging.h"
-#ifdef RAMFS_TESTS
+#ifdef FS_TESTS
+#include "kernel/tests/fs_test.h"
+#elif defined(RAMFS_TESTS)
 #include "kernel/tests/ramfs_test.h"
 #elif defined(RING3_TESTS)
 #include "kernel/tests/ring3_test.h"
@@ -105,7 +107,9 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     }
 #endif
 
-#ifdef RAMFS_TESTS
+#ifdef FS_TESTS
+    fs_run_tests();
+#elif defined(RAMFS_TESTS)
     ramfs_run_tests();
 #elif defined(RING3_TESTS)
     ring3_run_tests();

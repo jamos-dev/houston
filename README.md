@@ -97,6 +97,14 @@ make run RAMFS_TESTS=1
 
 Expect `[RAMFS TEST] Passed: 60/60` and `[RAMFS TEST] SUCCESS`. The kernel halts without starting the shell. The test tree retains 18 subdirectories and 2 files (2640 bytes of RAMFS budget). Expect `Frame leak: 0`.
 
+Run the [common file interface tests](docs/architecture.md#fs-tests) separately from `RAMFS_TESTS=1`.
+
+```bash
+make run FS_TESTS=1
+```
+
+The test ELF is `build/fs-tests/houston.elf`. Expect `[FS TEST] Passed: 16/16`, `Frame leak: 0` and `[FS TEST] SUCCESS`. The test leaves 16 directories (2240 bytes of RAMFS budget). The kernel halts without starting the shell. On failure, record the group and line from the `FAIL` message.
+
 Run the virtual memory manager (VMM) integration tests inside QEMU.
 
 ```bash

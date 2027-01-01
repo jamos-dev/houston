@@ -1669,3 +1669,106 @@ Run `make run RAMFS_TESTS=1` through GRUB 2. The first [RAMFS test](../src/kerne
 Group 57 lists the root 64 times. Checks cover root arrays and counts, `f0` data, `kmalloc()` calls, RAMFS usage, heap statistics and free PMM frames. Groups 58–60 verify the shift after deleting `f1`, its position at the end after recreation and removal of temporary files followed by rereading the nested `notes.txt`.
 
 In QEMU at 32, 64 and 128 MiB the standard build reached `Houston>` and the test build reported `Passed: 60/60`, `Memory used: 2640 bytes`, `Frame leak: 0` and `SUCCESS`. In [main.c](../src/kernel/core/main.c) successful heap initialization precedes RAMFS startup. A separate `HEAP_TESTS=1` build at 64 MiB passed 13/13 groups with `Frame leak: 0`.
+
+<a id="fs-api"></a>
+
+### 16.2.1. Common file interface
+
+[kernel/fs.h](../include/kernel/fs.h) declares six kernel operations for the shell. Step [16.2.4](#fs-create) implements file and directory creation. RAMFS is the only planned backend for this stage. No mount table, file descriptors, current directory, permissions or user pointers are involved.
+
+| Operation | Contract |
+|---|---|
+| `fs_create(path)`, `fs_mkdir(path)` | Create one empty file or directory under an existing parent. An existing name, including root, yields `FS_ERR_EXISTS`. |
+| `fs_remove(path)` | Delete a file. Directories, including root, yield `FS_ERR_IS_DIRECTORY`. |
+| `fs_read(path, offset, buffer, count, bytes_read)` | Read at most count bytes. At or beyond EOF return `FS_OK` and zero bytes. |
+| `fs_write(path, offset, buffer, count, bytes_written)` | Write all bytes or leave the file unchanged. Fill gaps with zeros and preserve any remaining tail. The current file limit is 4096 bytes. |
+| `fs_get_entry(path, index, entry)` | List immediate children from zero in [RAMFS order](#ramfs-get-entry). Only `FS_OK` changes the output. `FS_END` means the directory exists but the index is outside the list. |
+
+**Paths and storage.** Use absolute paths starting at `/`, up to 288 bytes plus NUL. Each [name](#ramfs-name) occupies up to 31 bytes. Reject empty components, trailing separators except at root, `.` and `..` with `FS_ERR_INVALID_PATH`. Walk one component at a time without recursion or heap allocation. Use stable, separate kernel storage for all inputs and outputs. A missing required pointer or uninitialized RAMFS yields `FS_ERR_INVALID_ARGUMENT`. The byte counter is mandatory and reports zero on error when supplied. Only a zero count permits a NULL buffer. Still resolve the file in that case, with no transfer or extension at any offset.
+
+**Resolution.** Missing objects yield `FS_ERR_NOT_FOUND`. A file used as a directory yields `FS_ERR_NOT_DIRECTORY`. Reading or writing a directory yields `FS_ERR_IS_DIRECTORY`. Translate RAMFS results explicitly, including directory capacity, depth, file size and memory errors. The two enums have independent values.
+
+**IRQ boundary.** [Shell](../src/kernel/shell/shell.c) dispatches commands with IF set. In kernel thread context only, validate inputs before entering the critical section. Pair [thread_irq_save() and thread_irq_restore()](../include/kernel/thread.h) on every path from the first tree access through the operation and output copy. On this single CPU the [NASM helpers](../src/arch/i386/cpu/cpu.asm) save EFLAGS, clear IF with CLI and restore the original IF. Maskable IRQ delivery is deferred. The outer restore may schedule another thread. Never print or wait inside the section.
+
+Copy the name including NUL, type and length into the caller's 40-byte `struct fs_entry` before restoring IF. No borrowed RAMFS pointer escapes. Each call provides one snapshot. Changes between calls may shift indices.
+
+**Verification.** i686-elf-gcc checked all six signatures, offsets 0/32/36, structure size and matching name and path limits. In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and RAMFS passed 60/60. These runs cover the existing kernel only. See the [integration tests](#fs-tests) in 16.2.8.
+
+<a id="fs-validate-path"></a>
+
+### 16.2.2. Absolute path validation
+
+The function `enum fs_result fs_validate_path(const char *path)` is declared in [fs.h](../include/kernel/fs.h) and implemented in [fs.c](../src/kernel/fs.c). It works before RAMFS initialization. It returns `FS_ERR_INVALID_ARGUMENT` for `NULL`, `FS_ERR_INVALID_PATH` for syntax errors and `FS_OK` for valid paths. The caller must provide readable storage through the first NUL or the end of the first 289 bytes, whichever comes first.
+
+The root `/` is valid. After the leading slash the function collects one component in a 32-byte local array. At each slash or NUL it terminates the component and calls [ramfs_name_valid()](#ramfs-name). This accepts `/etc/.config` and rejects `/a//b`, `/a/`, `/.` and `/..`. The input byte index never exceeds 288. Missing NUL terminators cause an error. Time is linear in path length and space is constant. The function uses no heap storage and leaves IF unchanged. It does not check object existence or tree depth.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and RAMFS passed 60/60 groups. A separate temporary build checked component lengths of 30, 31 and 32 bytes and path lengths of 287, 288 and 289 bytes before RAMFS initialization. The first two lengths in each set passed. Tests placed 289 unterminated bytes and a 288-byte path with NUL at the end of a page followed by an unmapped page. The result was `PATH CHECK PASS` with unchanged input and no `kmalloc()` calls.
+
+<a id="fs-resolve"></a>
+
+### 16.2.3. Object and parent lookup
+
+Both functions are private to [fs.c](../src/kernel/fs.c). The caller first [validates the path](#fs-validate-path), then enters the [critical section](#fs-api). Keep the string stable. Neither helper changes IF. Finish using RAMFS pointers before restoring IF.
+
+For `/home/documents/new.txt`, `fs_resolve_parent()` starts at the root and looks up `home` and `documents` in turn with `ramfs_find_dir()`. A 32-byte local buffer holds one intermediate name. When directory lookup fails, `ramfs_find_file()` distinguishes a file in directory position (`FS_ERR_NOT_DIRECTORY`) from a missing component (`FS_ERR_NOT_FOUND`). Success returns the parent and a pointer to `new.txt` in the input string. The final object need not exist.
+
+The `fs_resolve()` helper also looks up the final name. On success exactly one pointer in `struct fs_node` is set, either `dir` or `file`. A missing final object yields `FS_ERR_NOT_FOUND`. The path `/` resolves directly to the root. Asking for its parent yields `FS_ERR_INVALID_PATH`. Errors leave outputs unchanged. Lookup neither creates objects nor allocates heap memory.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and RAMFS passed 60/60 groups. A separate temporary build checked root lookup, identical names in different branches, case sensitivity, missing components, traversal through a file, the parent of a missing file and a file in a directory at depth 8. Snapshots of the root and all 65536 heap bytes matched before and after lookup. RAMFS usage and the `kmalloc()` call count were unchanged. The run reported `PATH RESOLVE PASS`.
+
+<a id="fs-create"></a>
+
+### 16.2.4. File and directory creation by path
+
+In [fs.c](../src/kernel/fs.c), `fs_create()` and `fs_mkdir()` pass the path and object type to `fs_create_node()`. After [path validation](#fs-validate-path) it calls `thread_irq_save()`. For `/` it checks root availability inside the critical section. Before RAMFS initialization the result is `FS_ERR_INVALID_ARGUMENT`, afterwards it is `FS_ERR_EXISTS`.
+
+For other paths [fs_resolve_parent()](#fs-resolve) finds the parent. A missing intermediate directory yields `FS_ERR_NOT_FOUND` and a file in its place yields `FS_ERR_NOT_DIRECTORY`. For example, create `/home` and `/home/docs` before calling `fs_create("/home/docs/file")`. Only successful lookup leads to `ramfs_create_file()` or `ramfs_create_dir()`. The `fs_from_ramfs()` helper explicitly translates between result enums. All exits after acquiring the guard pass through one `thread_irq_restore()` call.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and RAMFS passed 60/60 groups. Two temporary builds checked preservation of the initial IF = 0 and IF = 1 after every call. Tests covered root and nested creation, path and name errors, depth and capacity limits, budget exhaustion and failed `kmalloc()`. Snapshots of the root and 65536 heap bytes matched before and after a series of invalid paths, conflicts and simulated allocation failures. Each run ended with 15 directories and 19 empty files using 2936 bytes of RAMFS budget and 3072 aligned heap payload bytes. The free PMM frame count stayed unchanged.
+
+<a id="fs-io"></a>
+
+### 16.2.5. Reads and writes by path
+
+In [fs.c](../src/kernel/fs.c), `fs_read()` and `fs_write()` call `fs_validate_io()` to clear the required byte counter and check the buffer and path. Only a zero count permits a NULL buffer. After `thread_irq_save()`, `fs_resolve_file()` [resolves the object](#fs-resolve) even for a zero count and rejects directories with `FS_ERR_IS_DIRECTORY`. RAMFS performs the [read](#ramfs-read) or [write](#ramfs-write-data). The wrapper translates the result before `thread_irq_restore()`.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and RAMFS passed 60/60 groups. Two temporary builds checked IF restoration after each call with IF initially clear and set. Tests covered binary data, overwrite, append, zero-filled gaps, partial reads, EOF, zero counts, invalid arguments and paths, `SIZE_MAX` and sizes of 4095, 4096 and 4097 bytes. A failed allocation and budget exhaustion preserved file contents, buffer address, length and capacity. Final RAMFS usage was 4280 bytes and aligned heap payload was 4288 bytes. The free PMM frame count stayed unchanged.
+
+<a id="fs-remove"></a>
+
+### 16.2.6. File removal by path
+
+The `fs_remove()` function in [fs.c](../src/kernel/fs.c) [validates the path](#fs-validate-path) before disabling IRQs. After `thread_irq_save()` it [resolves the parent](#fs-resolve) and passes the parent and final name to [ramfs_delete_file()](#ramfs-delete-impl). For example, removing `/home/docs/b` preserves `/home/b`. Root and other directories yield `FS_ERR_IS_DIRECTORY`. Before RAMFS initialization a valid path yields `FS_ERR_INVALID_ARGUMENT`. All branches inside the critical section reach `thread_irq_restore()`. Repeated removal yields `FS_ERR_NOT_FOUND`.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and RAMFS passed 60/60 groups. Two temporary builds with initial IF = 0 and IF = 1 checked IF restoration and zero `kmalloc()` calls for each removal. Each build ran 64 create, write and remove cycles alternating between 100 and 4096 bytes. After each cycle RAMFS usage was zero, the heap contained one free block and the free PMM frame count was unchanged. Tests also covered an empty file, path errors, directory rejection, surviving files and name reuse. Removing a nested 100-byte file reclaimed 172 budget bytes (44 + 128).
+
+<a id="fs-list"></a>
+
+### 16.2.7. Directory listing by path
+
+The `fs_get_entry()` function in [fs.c](../src/kernel/fs.c) checks the output pointer and path, then calls `thread_irq_save()` and [resolves the object](#fs-resolve). A missing path yields `FS_ERR_NOT_FOUND` and a file in directory position yields `FS_ERR_NOT_DIRECTORY`. Only after successful directory lookup does `RAMFS_ERR_NOT_FOUND` from [ramfs_get_entry()](#ramfs-get-entry) mean end of list (`FS_END`). Thus index 0 in an empty directory yields `FS_END`. Only `FS_OK` changes the output.
+
+Before `thread_irq_restore()`, the function translates the type, stores the size and copies the name including NUL into `struct fs_entry`. A static assertion ensures the buffer fits every RAMFS name. The snapshot survives object deletion, but indices may shift between calls.
+
+**Verification.** In QEMU through GRUB 2 at 64 MiB the standard build reached `Houston>` and RAMFS passed 60/60 groups. Two temporary builds with initial IF = 0 and IF = 1 checked IF restoration, the root, empty and nested directories, all 24 entries, indices 24 and `SIZE_MAX`, path and argument errors. Errors and `FS_END` preserved every output byte. After deletion and creation of a different file, the snapshot retained the original 31-byte name and 7-byte size. The `kmalloc()` call count and RAMFS usage remained unchanged during listing. Snapshots of all 65536 heap bytes matched before and after listing the full directory.
+
+<a id="fs-tests"></a>
+
+### 16.2.8. Common file interface integration tests
+
+Run `make run FS_TESTS=1` to select separate objects in `build/fs-tests/obj` and the ELF `build/fs-tests/houston.elf`. After Boot thread initialization [main.c](../src/kernel/core/main.c) calls [fs_run_tests()](../src/kernel/tests/fs_test.c) with IF clear. The suite checks calls before RAMFS initialization and then initializes RAMFS itself. On failure `CHECK` prints the group, line and condition. The kernel halts on return without starting the shell.
+
+| Groups | Coverage |
+|---|---|
+| 1–3 | Syntax, 31- and 32-byte components, 287–289 byte paths, missing NUL and empty root |
+| 4–5 | Nested creation, write, read, overwrite, listing and removal with IF = 0 and IF = 1 |
+| 6–10 | Path and buffer errors, EOF, gaps, binary data, failed buffer growth, 4095–4097 bytes and `SIZE_MAX` |
+| 11–12 | Depth 8, a file at maximum depth and budget exhaustion |
+| 13–15 | All 8 directory and 16 file slots, order, `FS_END`, unchanged output and name snapshot after removal |
+| 16 | 64 create, write, read and remove cycles alternating between 100 and 4096 bytes |
+
+The `EXPECT_IF` macro samples IF immediately after each operation with `cpu_interrupts_save()`, returning the test to IF = 0. It checks flag restoration without simulating hardware IRQ delivery during the operation.
+
+In group 9 linking with `--wrap=kmalloc` allows one growth allocation to fail so the test can check the original contents. In group 12 seven 4096-byte buffers are live. RAMFS rejects the eighth before reaching the heap, leaving the allocation count unchanged. Cleanup retains only 16 directories. The `only_directories()` helper checks 2240 RAMFS bytes, 2304 aligned heap payload bytes, 16 allocated blocks and the initial free PMM frame count. The static root is excluded.
+
+**Verification.** At 32, 64 and 128 MiB in QEMU through GRUB 2 the standard kernel reached `Houston>`, RAMFS passed 60/60 groups and FS passed 16/16. Both suites reported `Frame leak: 0` and `SUCCESS`. All eight configurations built and passed Multiboot 1 validation. The standard ELF excludes both test entry points and the `kmalloc()` wrapper. Make rejects FS combined with any of the other six test modes.

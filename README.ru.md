@@ -97,6 +97,14 @@ make run RAMFS_TESTS=1
 
 Ожидаются `[RAMFS TEST] Passed: 60/60` и `[RAMFS TEST] SUCCESS`. Ядро останавливается без запуска Shell. В тестовом дереве остаются 18 подкаталогов и 2 файла (2640 байт бюджета RAMFS). Ожидается `Frame leak: 0`.
 
+Запусти [тесты общего файлового интерфейса](docs/ru/architecture.md#fs-tests) отдельно от `RAMFS_TESTS=1`.
+
+```bash
+make run FS_TESTS=1
+```
+
+Тестовый ELF — `build/fs-tests/houston.elf`. Ожидаются `[FS TEST] Passed: 16/16`, `Frame leak: 0` и `[FS TEST] SUCCESS`. После проверки остаются 16 каталогов (2240 байт бюджета RAMFS). Ядро останавливается без запуска Shell. При ошибке запиши номер группы и строку из сообщения `FAIL`.
+
 Запусти интеграционные тесты менеджера виртуальной памяти (VMM) в QEMU.
 
 ```bash
