@@ -63,12 +63,33 @@ C_SRCS := $(KERNEL_DIR)/core/main.c \
 
 # Object files
 OBJ_DIR := build/obj
-TEST_MODES := $(THREAD_TESTS) $(THREAD_LIST_TESTS) $(HEAP_TESTS) $(VMM_TESTS) $(RING3_TESTS) $(RAMFS_TESTS) $(FS_TESTS)
+TEST_MODES := $(THREAD_TESTS) $(THREAD_LIST_TESTS) $(HEAP_TESTS) $(VMM_TESTS) $(RING3_TESTS) $(RAMFS_TESTS) $(FS_TESTS) $(FAT16_TESTS) $(FAT16_WRITE_TESTS) $(FAT16_ERROR_TESTS)
 ifneq ($(word 2,$(filter 1,$(TEST_MODES))),)
 $(error Select only one test configuration)
 endif
 
-ifeq ($(FS_TESTS),1)
+ifeq ($(FAT16_ERROR_TESTS),1)
+CFLAGS += -DFAT16_TESTS
+C_SRCS += $(DRIVER_DIR)/ata.c $(KERNEL_DIR)/fat16.c $(KERNEL_DIR)/tests/fat16_error_test.c
+TEST_LDFLAGS := --wrap=ata_read_sector --wrap=ata_write_sector
+OBJ_DIR := build/fat16-error-tests/obj
+KERNEL_ELF := build/fat16-error-tests/houston.elf
+ISO_FILE := build/fat16-error-tests/houston.iso
+override QEMU_SNAPSHOT := -snapshot
+else ifeq ($(FAT16_WRITE_TESTS),1)
+CFLAGS += -DFAT16_TESTS
+C_SRCS += $(DRIVER_DIR)/ata.c $(KERNEL_DIR)/fat16.c $(KERNEL_DIR)/tests/fat16_write_test.c
+OBJ_DIR := build/fat16-write-tests/obj
+KERNEL_ELF := build/fat16-write-tests/houston.elf
+ISO_FILE := build/fat16-write-tests/houston.iso
+# Keep all guest writes in a temporary QEMU overlay.
+override QEMU_SNAPSHOT := -snapshot
+else ifeq ($(FAT16_TESTS),1)
+CFLAGS += -DFAT16_TESTS
+C_SRCS += $(DRIVER_DIR)/ata.c $(KERNEL_DIR)/fat16.c $(KERNEL_DIR)/tests/fat16_test.c
+OBJ_DIR := build/fat16-tests/obj
+KERNEL_ELF := build/fat16-tests/houston.elf
+else ifeq ($(FS_TESTS),1)
 CFLAGS += -DFS_TESTS
 C_SRCS += $(KERNEL_DIR)/ramfs.c $(KERNEL_DIR)/fs.c $(KERNEL_DIR)/tests/fs_test.c
 TEST_LDFLAGS := --wrap=kmalloc
@@ -122,6 +143,7 @@ ALL_OBJS := $(ASM_OBJS) $(C_OBJS)
 LINKER_SCRIPT := linker/i386.ld
 
 .PHONY: all build run debug iso clean dirs disk run-disk debug-disk
+.PHONY: disk-fat16 run-fat16 debug-fat16
 
 all: build
 
@@ -167,20 +189,26 @@ disk:
 	@test -f build/disk.img && test "$$(wc -c < build/disk.img)" -eq 16777216 || \
 		{ echo "Expected a 16 MiB regular file at build/disk.img" >&2; exit 1; }
 
+disk-fat16:
+	python3 scripts/create_fat16.py
+
 run-disk debug-disk: disk
-run-disk debug-disk: private QEMU_DISK := -machine pc -boot order=d \
-	-drive file=build/disk.img,format=raw,if=none,id=houston \
+run-fat16 debug-fat16: disk-fat16
+run-disk debug-disk: private override DISK_IMAGE := build/disk.img
+run-fat16 debug-fat16: private override DISK_IMAGE := build/fat16.img
+run-disk debug-disk run-fat16 debug-fat16: private QEMU_DISK = -machine pc -boot order=d \
+	-drive file=$(DISK_IMAGE),format=raw,if=none,id=houston \
 	-device ide-hd,drive=houston,bus=ide.0,unit=0
 debug: private QEMU_DEBUG := -s -S
-debug-disk: private QEMU_DEBUG := -gdb tcp:127.0.0.1:1234 -S
+debug-disk debug-fat16: private QEMU_DEBUG := -gdb tcp:127.0.0.1:1234 -S
 
-run debug run-disk debug-disk: iso
+run debug run-disk debug-disk run-fat16 debug-fat16: iso
 	@echo "Starting QEMU..."
-	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 $(QEMU_DISPLAY) $(QEMU_DISK) $(QEMU_DEBUG)
+	qemu-system-i386 -cdrom $(ISO_FILE) -m 64 $(QEMU_DISPLAY) $(QEMU_DISK) $(QEMU_SNAPSHOT) $(QEMU_DEBUG)
 
 clean:
 	@echo "Cleaning..."
 	@test ! -L build
 	rm -rf build/obj build/isofs build/houston.elf build/houston.bin build/houston.iso
-	rm -rf build/fs-tests build/ramfs-tests build/ring3-tests build/thread-tests \
+	rm -rf build/fat16-error-tests build/fat16-write-tests build/fat16-tests build/fs-tests build/ramfs-tests build/ring3-tests build/thread-tests \
 		build/thread-list-tests build/heap-tests build/vmm-tests

@@ -2,7 +2,7 @@
 
 **English** · [Русский](ru/architecture.md)
 
-This document covers the kernel through step 17.2.8.8. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
+This document covers the kernel through step 17.3.5. Historical specifications and reports describe their respective stages. See the [roadmap](roadmap.md) for development status.
 
 ## 1. Purpose
 
@@ -2249,3 +2249,82 @@ In QEMU, TEST.TXT contained `hello earth` instead of `hello world` after restart
 The command `fat rm <name>` takes one ASCII 8.3 name and calls [fat16_delete_file()](#fat16-delete-file) after geometry validation. Success returns to the prompt. The file disappears from the directory and its data stays on disk until the clusters are reused. An I/O error during deletion blocks FAT16 touch, create, write and rm in the Shell until restart. Check the image before further writes.
 
 In QEMU, deleting the 5000-byte TEST.TXT freed clusters 2, 5 and 9 in both FAT copies. The file stayed absent after restart. NEW.TXT reused its slot and cluster 2 while KEEP.TXT remained intact. An injected error after the directory write hid the name but left the chain allocated. All four modifying commands were blocked. Images matched expected bytes.
+
+<a id="fat16-image"></a>
+
+## 17.3.1. FAT16 test image
+
+Run `gmake disk-fat16` on macOS or `make disk-fat16` on Linux. The script `scripts/create_fat16.py` opens `build/fat16.img` for exclusive creation. The volume starts at LBA 0 without a partition table. GRUB boots the kernel from the ISO. QEMU attaches the image as the primary IDE master.
+
+The `boot_sector()` function builds the BPB and 55 AA signature. The `create_image()` function writes identical 32-sector FATs at LBAs 1 and 33, the root directory at LBA 65 and data starting at LBA 97. After metadata, the 32,768 sectors of 512 bytes leave room for 8,167 full four-sector clusters. On reuse, `main()` checks file type, hard link count, size and the first sector. It preserves the remaining contents without validating them. It rejects symlinks for build and the image.
+
+In QEMU with 64 MiB RAM and `-snapshot`, `fat info` confirmed the geometry and `fat ls` showed four files. The `fat cat` command printed `Hello, Houston!` from HELLO.TXT (15 bytes), the instruction line from README.TXT (43 bytes) and returned to the prompt for EMPTY.TXT (0 bytes). Host checks verified both FATs and all file contents. DATA.BIN follows chain 4 → 7 and byte i equals `i % 251` for all 4096 bytes. This chain helps detect readers that assume adjacent clusters.
+
+<a id="fat16-read-tests"></a>
+
+## 17.3.2. Reading FAT16 files in the kernel
+
+Run `gmake run-fat16 FAT16_TESTS=1` on macOS or `make run-fat16 FAT16_TESTS=1` on Linux with the [initial image](#fat16-image). The test ELF is `build/fat16-tests/houston.elf`. The Boot thread unmasks IRQ0 on the PIC and enables interrupts so PIT ticks drive ATA timeouts. It runs `fat16_run_tests()` instead of the Shell and enters the halt loop after reporting the result.
+
+After ATA initialization and geometry checks, the test calls `fat16_read_file()` for four files. HELLO.TXT uses an exact capacity and README.TXT uses a larger buffer. The test checks lengths and text, including the LF in README.TXT. EMPTY.TXT uses NULL and zero capacity. For DATA.BIN the test checks the 4 → 7 link and compares each byte with `i % 251`. The static 4096-byte buffer stays off the stack.
+
+All four checks passed in QEMU with 64 MiB RAM, ending with `[FAT16 TEST] SUCCESS`. The image remained byte-for-byte identical without `-snapshot`. In a separate copy, replacing the first byte of cluster 7 with 0xFF produced the expected `[FAT16 TEST] FAIL DATA.BIN offset 2048`.
+
+<a id="fat16-write-tests"></a>
+
+## 17.3.3. Writing FAT16 files in the kernel
+
+Run `gmake run-fat16 FAT16_WRITE_TESTS=1` on macOS or `make run-fat16 FAT16_WRITE_TESTS=1` on Linux with the [initial disposable image](#fat16-image). Objects, ELF and ISO reside in `build/fat16-write-tests/`. The Makefile passes `-snapshot` to QEMU. Temporary changes disappear on normal exit. When launching the ISO manually, this protection depends on the QEMU options.
+
+As in the [read tests](#fat16-read-tests), the Boot thread enables IRQ0 for ATA timeouts. This build uses `fat16_run_tests()` from `fat16_write_test.c` to create ZERO.TXT without a cluster, check its directory entry and delete it. The test then creates a 4097-byte WRITE.BIN and overwrites it at the same length. The first pattern is `i % 251` and the second is `(i + 1) % 251`. After each operation it checks the size, chain 5 → 6 → 8 and every byte read back. The final byte starts the third cluster, skipping cluster 7 owned by DATA.BIN.
+
+The `fats_match()` function compares all 32 sectors of each FAT copy before testing and after creating, overwriting and deleting WRITE.BIN. After deletion the test checks that the name is absent, all three clusters are free and all 4096 bytes of DATA.BIN are intact. QEMU with 64 MiB RAM reported `[FAT16 WRITE] SUCCESS`. The base image remained byte-for-byte identical after exit. Persistence across restarts requires a separate check.
+
+<a id="fat16-error-tests"></a>
+
+## 17.3.4. FAT16 operation errors and malformed chains
+
+Run `gmake run-fat16 FAT16_ERROR_TESTS=1` on macOS or `make run-fat16 FAT16_ERROR_TESTS=1` on Linux with the [initial image](#fat16-image). Build artifacts reside in `build/fat16-error-tests/`. Only this configuration redirects FAT16 calls to ATA through linker wrappers in `fat16_error_test.c`. After a successful ATA PIO sector read the test changes one 16-bit word in memory. The write wrapper counts and blocks attempts. QEMU also receives `-snapshot`.
+
+The test checks missing MISSING.TXT, a 4095-byte buffer for DATA.BIN, duplicate creation of data.bin, invalid names A/B.TXT and TOOLONG99.TXT and an attempted one-byte shrink. For each case below, reading, overwriting and deleting DATA.BIN must return the listed code. A rejected read leaves the buffer filled with 0xFF. Read and write byte counts remain zero.
+
+| Injected FAT value | Expected result |
+|---|---|
+| Both copies, FAT[4] = 0 or 0xFFF7 | `FAT16_ERR_INVALID_LINK` |
+| Both copies, FAT[4] = 0xFFFF | `FAT16_ERR_CHAIN_SHORT` |
+| Both copies, FAT[7] = 4 | `FAT16_ERR_CHAIN_LONG` |
+| Second copy only, FAT[7] = 0 | `FAT16_ERR_FAT_MISMATCH` |
+
+The file size bounds traversal to two clusters. In the 4 → 7 → 4 cycle, another link in place of the end marker makes the chain too long. After disabling injection the test verified all 4096 bytes. QEMU with 64 MiB RAM reported `[FAT16 ERROR] Write attempts: 0` and `[FAT16 ERROR] SUCCESS`. The image remained byte-for-byte identical. The test models metadata faults in memory and does not simulate physical device failure.
+
+<a id="fat16-persistence"></a>
+
+## 17.3.5. Persistence across QEMU launches
+
+Use a separate [initial FAT16 image](#fat16-image) without KEEP.TXT. For each row, boot the standard kernel with `gmake run-fat16` on macOS or `make run-fat16` on Linux. Leave test modes and `-snapshot` disabled. Exit QEMU completely after the Shell prompt returns. Use the same image file for all four launches.
+
+| Launch | Shell commands in order | Result |
+|---|---|---|
+| 1 | `fat create keep.txt first boot`, `fat cat keep.txt` | `first boot`, 10 bytes |
+| 2 | `fat cat keep.txt`, `fat write keep.txt next stage`, `fat cat keep.txt` | First `first boot`, then `next stage`, 10 bytes |
+| 3 | `fat cat keep.txt`, `fat rm keep.txt`, `fat ls` | Read `next stage`. The four original files remained visible after deletion |
+| 4 | `fat cat keep.txt`, `fat ls`, `fat cat hello.txt` | `Error: File not found`, four original files and `Hello, Houston!` |
+
+With 64 MiB RAM in QEMU, all 16 MiB of the image matched the expected state byte for byte after each exit. Creation set the fifth root directory entry to cluster 5 (LBA 109). Both FATs stored 0xFFFF at index 5. Overwriting preserved the directory and FATs. Deletion changed the first directory entry byte for KEEP.TXT to 0xE5 and cleared FAT[5] in both copies. The free cluster retained `next stage`. On the next boot the directory no longer exposed the file. This check covers normal QEMU exit. Power loss during writes remains untested.
+
+<a id="stage17-acceptance"></a>
+
+## Stage 17 acceptance. ATA PIO and FAT16
+
+The [stage 17](roadmap.md) criterion passed on a disposable IDE disk in QEMU i386 with 64 MiB RAM. All six builds completed without compiler warnings. Checks with `i686-elf-readelf -h`, `i686-elf-grub-file --is-x86-multiboot` and `i686-elf-nm -u` confirmed ELF32 for Intel 80386, Multiboot 1 and no undefined symbols. Results from 12 launches were checked against the VGA text buffer at `0xB8000`.
+
+| GNU Make invocation | Result |
+|---|---|
+| `run`, `run-disk`, `run-fat16` | The Shell started in all three cases. No disk gave `No device detected`, a blank disk gave `Invalid boot signature` and FAT16 gave `Volume geometry valid` |
+| `run-fat16 FAT16_TESTS=1` | [Read](#fat16-read-tests) four files including fragmented DATA.BIN |
+| `run-fat16 FAT16_WRITE_TESTS=1` | [Creation, overwrite and deletion](#fat16-write-tests) passed and both FAT copies matched |
+| `run-fat16 FAT16_ERROR_TESTS=1` | [Errors](#fat16-error-tests) detected with 0 write attempts |
+| `run RAMFS_TESTS=1`, `run FS_TESTS=1` | 60/60 and 16/16, both reported `Frame leak: 0` |
+| Four standard boots without `-snapshot` | [Persistence](#fat16-persistence) confirmed by comparing all 16 MiB after each exit |
+
+The driver expects a single primary IDE master with LBA28 and 512-byte sectors. Writes require FLUSH CACHE. FAT16 operations require exclusive access and disjoint chains. Root files use ASCII 8.3 names and overwrites preserve length. Acceptance excludes physical disks, cross-linked files and power failures.

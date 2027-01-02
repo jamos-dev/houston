@@ -15,7 +15,9 @@
 #include "kernel/memory/user_stack.h"
 #include "kernel/thread.h"
 #include "arch/i386/paging.h"
-#ifdef FS_TESTS
+#ifdef FAT16_TESTS
+#include "kernel/tests/fat16_test.h"
+#elif defined(FS_TESTS)
 #include "kernel/tests/fs_test.h"
 #elif defined(RAMFS_TESTS)
 #include "kernel/tests/ramfs_test.h"
@@ -173,7 +175,11 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi) {
     }
 #endif
 
-#ifdef FS_TESTS
+#ifdef FAT16_TESTS
+    pic_unmask_irq(0);
+    cpu_interrupts_enable(); /* ATA polling uses PIT ticks. */
+    fat16_run_tests();
+#elif defined(FS_TESTS)
     fs_run_tests();
 #elif defined(RAMFS_TESTS)
     ramfs_run_tests();
